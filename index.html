@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#0b0e12" />
+    <link rel="preload" href="./fonts/ibm-plex-sans-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="./fonts/ibm-plex-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>HotWire Bench - Mixed-Signal Scope, Logic &amp; Generator (XIAO ESP32-S3)</title>
+    <meta
+      name="description"
+      content="Zero-install browser Mixed-signal browser bench: 2 analog + 8 digital channels, UART/SPI/I2C decoders and LEDC generator on Seeed Studio XIAO ESP32-S3 via Web Serial &amp; WebUSB (Rust/WASM)."
+    />
+    <meta
+      name="keywords"
+      content="ESP32-S3 logic analyzer, ESP32-C6 logic analyzer, XIAO ESP32-S3 pocket lab, Web Serial logic analyzer, WebUSB logic analyzer, UART SPI I2C decoder, Rust WebAssembly, Leptos, HotWire Bench"
+    />
+    <meta name="author" content="Kari Vierimaa, Kempele" />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="https://hotwire-lab.github.io/bench/" />
+
+    <!-- Open Graph / Social Preview -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="HotWire Bench" />
+    <meta property="og:url" content="https://hotwire-lab.github.io/bench/" />
+    <meta property="og:title" content="HotWire Bench - Mixed-Signal Scope, Logic &amp; Generator" />
+    <meta
+      property="og:description"
+      content="Turn a $5 XIAO ESP32-S3 or C6 into an 8-channel 20 MHz Logic Analyzer with Tri-State Force I/O, UART/SPI/I2C decoders, A/B cursors &amp; offline Demo mode."
+    />
+    <meta property="og:image" content="https://hotwire-lab.github.io/bench/og-preview.jpg" />
+
+    <!-- Twitter / X Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="HotWire Bench — 8-Ch 20 MHz Pocket Lab &amp; Force I/O" />
+    <meta
+      name="twitter:description"
+      content="Zero-install Rust/WASM Mixed-Signal Bench: 2 Analog + 8 Digital, Protocol Decoder &amp; Generator PWA for XIAO ESP32-S3 &amp; C6."
+    />
+    <meta name="twitter:image" content="https://hotwire-lab.github.io/bench/og-preview.jpg" />
+
+    <!-- Structured Data for Search Engines -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "HotWire Bench",
+        "operatingSystem": "Web, Windows, macOS, Linux, Android",
+        "applicationCategory": "UtilitiesApplication",
+        "url": "https://hotwire-lab.github.io/bench/",
+        "screenshot": "https://hotwire-lab.github.io/bench/og-preview.jpg",
+        "description": "Zero-install 8-channel 20 MHz Logic Analyzer, Tri-State Force I/O, and UART/SPI/I2C Protocol Decoder PWA for Seeed Studio XIAO ESP32-S3 and XIAO ESP32-C6.",
+        "author": {
+          "@type": "Person",
+          "name": "Kari Vierimaa"
+        },
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
+      }
+    </script>
+
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./icon-180.png" />
+
+    <link data-trunk rel="css" href="styles.css" />
+    <link data-trunk rel="copy-dir" href="public/fonts" />
+    <link data-trunk rel="copy-dir" href="public/vendor" />
+    <link data-trunk rel="copy-dir" href="public/firmware" />
+    <link data-trunk rel="copy-file" href="public/icon.svg" />
+    <link data-trunk rel="copy-file" href="public/icon-180.png" />
+    <link data-trunk rel="copy-file" href="public/icon-192.png" />
+    <link data-trunk rel="copy-file" href="public/icon-512.png" />
+    <link data-trunk rel="copy-file" href="public/manifest.webmanifest" />
+    <link data-trunk rel="copy-file" href="public/last_capture.bin" />
+    <link data-trunk rel="copy-file" href="public/og-preview.jpg" />
+    <link data-trunk rel="copy-file" href="public/robots.txt" />
+    <link data-trunk rel="copy-file" href="public/sitemap.xml" />
+    <link data-trunk rel="copy-file" href="public/sw.js" />
+    <link data-trunk rel="copy-file" href="public/.nojekyll" />
+    <link data-trunk rel="rust" data-wasm-opt="0" />
+  </head>
+  <body>
+    <script>
+      if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('./sw.js').catch(() => {});
+        });
+      }
+    </script>
+  </body>
+</html>
+
+
+

@@ -1,0 +1,13 @@
+/target
+/dist
+firmware/**/build/
+firmware/**/build*/
+*.log
+.DS_Store
+Thumbs.db
+.env
+.env*.local
+*.swp
+.venv/
+build/
+
