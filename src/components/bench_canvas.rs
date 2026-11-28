@@ -377,10 +377,6 @@ pub fn BenchCanvas(
                     ctx.begin_path();
                     ctx.rect(TAG_W, plot_top, width - TAG_W, plot_h);
                     ctx.clip();
-                    if is_sel {
-                        ctx.set_shadow_color(meta.color);
-                        ctx.set_shadow_blur(9.0);
-                    }
                     ctx.begin_path();
                     let a_rate = cap.analog.as_ref().unwrap().sample_rate_hz as f64;
                     let a_trig = cap.analog.as_ref().unwrap().trigger_index;
@@ -400,6 +396,16 @@ pub fn BenchCanvas(
                         i += step_px.max(1);
                     }
                     if started {
+                        if is_sel {
+                            ctx.set_global_alpha(0.12);
+                            ctx.set_line_width(13.0);
+                            ctx.stroke();
+                            ctx.set_global_alpha(0.2);
+                            ctx.set_line_width(7.0);
+                            ctx.stroke();
+                            ctx.set_global_alpha(1.0);
+                            ctx.set_line_width(2.6);
+                        }
                         ctx.stroke();
                     }
                     ctx.restore();
@@ -478,19 +484,21 @@ pub fn BenchCanvas(
                                 if prev { y_hi } else { y_lo },
                             );
                             if is_sel {
-                                ctx.set_shadow_color(meta.color);
-                                ctx.set_shadow_blur(8.0);
+                                ctx.set_global_alpha(0.12);
+                                ctx.set_line_width(13.0);
+                                ctx.stroke();
+                                ctx.set_global_alpha(0.2);
+                                ctx.set_line_width(7.0);
+                                ctx.stroke();
+                                ctx.set_global_alpha(1.0);
+                                ctx.set_line_width(2.3);
                             }
                             ctx.stroke();
-                            if is_sel {
-                                ctx.set_shadow_blur(0.0);
-                                ctx.set_shadow_color("rgba(0,0,0,0)");
-                            }
                         }
                     } else {
-                        // Build one path for all pixel columns so the selected
-                        // trace can be stroked once with a single shadow glow.
-                        let mut columns: Vec<(f64, f64, f64)> = Vec::new();
+                        // One path for all pixel columns; the selected trace is
+                        // stroked with two translucent halo passes, then crisp.
+                        ctx.begin_path();
                         for x in TAG_W as usize..width as usize {
                             let t0 = x_to_time(x as f64);
                             let t1 = x_to_time((x + 1) as f64);
@@ -516,22 +524,20 @@ pub fn BenchCanvas(
                                 let yv = if any_hi { y_hi } else { y_lo };
                                 (yv - 0.75, yv + 0.75)
                             };
-                            columns.push((lx, top, bottom));
-                        }
-                        ctx.begin_path();
-                        for &(lx, top, bottom) in &columns {
                             ctx.move_to(lx, top);
                             ctx.line_to(lx, bottom);
                         }
                         if is_sel {
-                            ctx.set_shadow_color(meta.color);
-                            ctx.set_shadow_blur(8.0);
+                            ctx.set_global_alpha(0.12);
+                            ctx.set_line_width(13.0);
+                            ctx.stroke();
+                            ctx.set_global_alpha(0.2);
+                            ctx.set_line_width(7.0);
+                            ctx.stroke();
+                            ctx.set_global_alpha(1.0);
+                            ctx.set_line_width(2.3);
                         }
                         ctx.stroke();
-                        if is_sel {
-                            ctx.set_shadow_blur(0.0);
-                            ctx.set_shadow_color("rgba(0,0,0,0)");
-                        }
                     }
 
                     // Decoder bubbles for this pin.
