@@ -394,7 +394,8 @@ pub fn App() -> impl IntoView {
     let on_load_capture = Callback::new(move |_| {
         wasm_bindgen_futures::spawn_local(async move {
             let Some(win) = web_sys::window() else { return };
-            let Ok(resp_val) = win.fetch_with_str("./last_capture.bin").await else {
+            let url = format!("./last_capture.bin?ts={}", js_sys::Date::now());
+            let Ok(resp_val) = win.fetch_with_str(&url).await else {
                 return;
             };
             let Ok(resp) = resp_val.dyn_into::<web_sys::Response>() else {
