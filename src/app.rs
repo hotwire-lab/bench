@@ -7,9 +7,10 @@ use wasm_bindgen::JsCast;
 
 use crate::components::bench_canvas::{BenchCanvas, WaveformCommand};
 use crate::components::bottom_drawer::BottomDrawer;
+use crate::components::channel_panel::ChannelPanel;
 use crate::components::top_toolbar::{CaptureConfig, TopToolbar};
 use crate::protocol::codec::{
-    build_bench_adc_cmd, build_bench_gen_cmd, build_bench_selftest_cmd, build_la_abort_cmd,
+    build_bench_apply_cmd, build_bench_ch_cfg_cmd, build_bench_selftest_cmd, build_la_abort_cmd,
     build_la_capture_cmd, build_release_all_cmd, decode_response_payload,
 };
 use crate::protocol::decoders::{
@@ -21,8 +22,9 @@ use hotwire_core::web::download_text_file;
 
 use crate::protocol::time_format::{format_frequency, format_signed_duration};
 use crate::protocol::types::{
-    BoardCapabilities, CaptureDataFrame, DecodedPacket, StatusTelemetry, MAX_FRAME_PAYLOAD_LEN,
-    RATE_PRESETS, TYPE_BENCH_CAPTURE_DATA, TYPE_LA_CAPTURE_DATA, TYPE_STATUS_TELEMETRY,
+    bench_default_channels, BoardCapabilities, CaptureDataFrame, ChannelMode, ChannelSetup,
+    DecodedPacket, StatusTelemetry, MAX_FRAME_PAYLOAD_LEN, RATE_PRESETS, TYPE_BENCH_CAPTURE_DATA,
+    TYPE_LA_CAPTURE_DATA, TYPE_STATUS_TELEMETRY,
 };
 use crate::transport::serial::create_logic_transport;
 
@@ -67,9 +69,8 @@ pub fn App() -> impl IntoView {
     let capture = RwSignal::new(None::<CaptureDataFrame>);
     let capturing = RwSignal::new(false);
     let continuous = RwSignal::new(false);
-    let gen_freq = RwSignal::new(1u8); // 1 kHz
-    let gen_duty = RwSignal::new(50u8);
-    let gen_on = RwSignal::new(false);
+    let channel_setup = RwSignal::new(bench_default_channels());
+    let channel_panel_open = RwSignal::new(false);
     let self_test = RwSignal::new(false);
 
     let waveform_cmd = RwSignal::new(None::<(u64, WaveformCommand)>);
@@ -183,7 +184,12 @@ pub fn App() -> impl IntoView {
         move |id, _is_usb| {
             drawer_open.set(false);
             board_caps.set(Some(BoardCapabilities::from_identity(id)));
-            let cmd = build_bench_adc_cmd(true);
+            let setup = channel_setup.get_untracked();
+            for (pin, cfg) in setup.iter().enumerate() {
+                let cmd = build_bench_ch_cfg_cmd(pin as u8, cfg.mode, cfg.out_code, cfg.out_duty);
+                serial_transport.with_value(|t| t.send_bytes(&cmd));
+            }
+            let cmd = build_bench_apply_cmd();
             serial_transport.with_value(|t| t.send_bytes(&cmd));
         },
         move || {
@@ -327,7 +333,7 @@ pub fn App() -> impl IntoView {
         continuous.set(false);
         capturing.set(false);
         self_test.set(false);
-        gen_on.set(false);
+        channel_panel_open.set(false);
         clear_watchdogs();
         clear_continuous_timer();
         telemetry.set(StatusTelemetry::default());
@@ -373,17 +379,23 @@ pub fn App() -> impl IntoView {
             end: frame.end_sample,
         });
     });
-    let on_gen = Callback::new(move |(freq, duty): (u8, u8)| {
-        gen_freq.set(freq);
-        gen_duty.set(duty);
-        gen_on.set(true);
-        let cmd = build_bench_gen_cmd(true, freq, duty);
+    let apply_channels = Callback::new(move |_| {
+        let setup = channel_setup.get_untracked();
+        for (pin, cfg) in setup.iter().enumerate() {
+            let cmd = build_bench_ch_cfg_cmd(pin as u8, cfg.mode, cfg.out_code, cfg.out_duty);
+            serial_transport.with_value(|t| t.send_bytes(&cmd));
+        }
+        let cmd = build_bench_apply_cmd();
         serial_transport.with_value(|t| t.send_bytes(&cmd));
     });
-    let on_gen_off = Callback::new(move |_| {
-        gen_on.set(false);
-        let cmd = build_bench_gen_cmd(false, gen_freq.get_untracked(), gen_duty.get_untracked());
-        serial_transport.with_value(|t| t.send_bytes(&cmd));
+    let on_channel_change = Callback::new(move |(pin, next): (usize, ChannelSetup)| {
+        if capturing.get_untracked() {
+            let cmd = build_la_abort_cmd();
+            serial_transport.with_value(|t| t.send_bytes(&cmd));
+            capturing.set(false);
+        }
+        channel_setup.update(|setup| setup[pin] = next);
+        apply_channels.run(());
     });
     let on_selftest = Callback::new(move |_| {
         let next = !self_test.get_untracked();
@@ -456,33 +468,25 @@ pub fn App() -> impl IntoView {
                 on_export_vcd=on_export_vcd
             />
 
-            <div class="bench-controls" aria-label="Bench generator and self-test controls">
-                <span class="bench-control-label">"GEN"</span>
-                <button type="button" class:active=move || gen_on.get() && gen_freq.get() == 1
-                    on:click=move |_| on_gen.run((1, gen_duty.get_untracked()))>"1 kHz"</button>
-                <button type="button" class:active=move || gen_on.get() && gen_freq.get() == 2
-                    on:click=move |_| on_gen.run((2, gen_duty.get_untracked()))>"10 kHz"</button>
-                <button type="button" class:active=move || gen_on.get() && gen_freq.get() == 3
-                    on:click=move |_| on_gen.run((3, gen_duty.get_untracked()))>"100 kHz"</button>
-                <button type="button" on:click=move |_| on_gen_off.run(())>"OFF"</button>
-                <span class="bench-control-label">"DUTY"</span>
-                <select on:change=move |ev| {
-                    let duty = event_target_value(&ev).parse::<u8>().unwrap_or(50);
-                    gen_duty.set(duty);
-                    if gen_on.get_untracked() {
-                        on_gen.run((gen_freq.get_untracked(), duty));
-                    }
-                }>
-                    <option value="25">"25 %"</option>
-                    <option value="50" selected>"50 %"</option>
-                    <option value="75">"75 %"</option>
-                </select>
+            <div class="bench-controls" aria-label="Bench channel, self-test and capture controls">
+                <button type="button" class:active=move || channel_panel_open.get()
+                    on:click=move |_| channel_panel_open.update(|v| *v = !*v)>
+                    "CHANNELS"
+                </button>
+                <span class="bench-channel-count">
+                    {move || {
+                        let setup = channel_setup.get();
+                        let active = setup.iter().filter(|c| c.mode.is_visible()).count();
+                        let ad = setup.iter().filter(|c| c.mode == ChannelMode::Analog).count();
+                        let do_count = setup.iter().filter(|c| c.mode == ChannelMode::DigitalOut).count();
+                        format!("{active}/8 active · {ad} AD · {do_count} DO")
+                    }}
+                </span>
                 <button type="button" class:active=move || self_test.get()
                     on:click=move |_| on_selftest.run(())>"SELF-TEST"</button>
                 <button type="button" on:click=move |_| on_load_capture.run(())>"LOAD HW CAPTURE"</button>
                 <span class="bench-rate-badge">
                     {move || {
-                        let _ = gen_on.get();
                         let _ = self_test.get();
                         let _ = capture.get();
                         let tb = capture.get().and_then(|c| c.timebase);
@@ -491,13 +495,17 @@ pub fn App() -> impl IntoView {
                                 "DIG {} · ADC {} /ch · {}",
                                 format_frequency(tb.digital_rate_hz as f64),
                                 format_frequency(tb.adc_channel_rate_hz as f64),
-                                if self_test.get() { "SELF-TEST" } else if gen_on.get() { "GEN ON" } else { "READY" }
+                                if self_test.get() { "SELF-TEST" } else { "READY" }
                             ),
                             None => if self_test.get() { "SELF-TEST".into() } else { "READY".into() },
                         }
                     }}
                 </span>
             </div>
+
+            <Show when=move || channel_panel_open.get()>
+                <ChannelPanel channel_setup=channel_setup on_change=on_channel_change />
+            </Show>
 
             <main class="workspace-split bench-workspace">
                 <BenchCanvas
@@ -508,6 +516,7 @@ pub fn App() -> impl IntoView {
                     on_select_frame=on_select_frame
                     channel_labels=channel_labels
                     command=waveform_cmd
+                    channel_setup=channel_setup
                 />
             </main>
 

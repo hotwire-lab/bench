@@ -11,9 +11,75 @@ pub const CMD_BATCH_FORCE: u8 = 0x11;
 pub const CMD_SIG_GEN: u8 = 0x12;
 pub const CMD_LA_CAPTURE: u8 = 0x20;
 pub const CMD_LA_ABORT: u8 = 0x21;
-pub const CMD_BENCH_ADC: u8 = 0x30;
-pub const CMD_BENCH_GEN: u8 = 0x31;
 pub const CMD_BENCH_SELFTEST: u8 = 0x32;
+pub const CMD_BENCH_CH_CFG: u8 = 0x33;
+pub const CMD_BENCH_APPLY: u8 = 0x34;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelMode {
+    Off,
+    Analog,
+    DigitalIn,
+    DigitalOut,
+}
+
+impl ChannelMode {
+    pub const fn from_u8(value: u8) -> Self {
+        match value & 0x03 {
+            1 => Self::Analog,
+            2 => Self::DigitalIn,
+            3 => Self::DigitalOut,
+            _ => Self::Off,
+        }
+    }
+
+    pub const fn as_u8(self) -> u8 {
+        match self {
+            Self::Off => 0,
+            Self::Analog => 1,
+            Self::DigitalIn => 2,
+            Self::DigitalOut => 3,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Analog => "AD",
+            Self::DigitalIn => "DI",
+            Self::DigitalOut => "DO",
+        }
+    }
+
+    pub const fn is_visible(self) -> bool {
+        !matches!(self, Self::Off)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChannelSetup {
+    pub mode: ChannelMode,
+    /// 0=Low, 1=High, 2=1 kHz, 3=10 kHz, 4=100 kHz
+    pub out_code: u8,
+    pub out_duty: u8,
+}
+
+impl Default for ChannelSetup {
+    fn default() -> Self {
+        Self {
+            mode: ChannelMode::DigitalIn,
+            out_code: 0,
+            out_duty: 50,
+        }
+    }
+}
+
+pub fn bench_default_channels() -> [ChannelSetup; 8] {
+    let mut channels = [ChannelSetup::default(); 8];
+    channels[0].mode = ChannelMode::Analog;
+    channels[1].mode = ChannelMode::Analog;
+    channels
+}
 
 pub const TYPE_STATUS_TELEMETRY: u8 = 0x81;
 pub const TYPE_LA_CAPTURE_DATA: u8 = 0x82;
@@ -48,6 +114,8 @@ pub struct ChannelDescriptor {
     pub label: &'static str,
     pub gpio: u8,
     pub color: &'static str,
+    /// Future UART terminal role (D6 TX / D7 RX).
+    pub uart: Option<&'static str>,
 }
 
 pub const CHANNELS: [ChannelDescriptor; 8] = [
@@ -56,48 +124,56 @@ pub const CHANNELS: [ChannelDescriptor; 8] = [
         label: "D0",
         gpio: 1,
         color: "#58A6FF",
+        uart: None,
     },
     ChannelDescriptor {
         ch: 1,
         label: "D1",
         gpio: 2,
         color: "#3FB950",
+        uart: None,
     },
     ChannelDescriptor {
         ch: 2,
         label: "D2",
         gpio: 3,
         color: "#D29922",
+        uart: None,
     },
     ChannelDescriptor {
         ch: 3,
         label: "D3",
         gpio: 4,
         color: "#F778BA",
+        uart: None,
     },
     ChannelDescriptor {
         ch: 4,
         label: "D4",
         gpio: 5,
         color: "#A371F7",
+        uart: None,
     },
     ChannelDescriptor {
         ch: 5,
         label: "D5",
         gpio: 6,
         color: "#39C5CF",
+        uart: None,
     },
     ChannelDescriptor {
         ch: 6,
         label: "D6",
         gpio: 43,
         color: "#FFA657",
+        uart: Some("TX"),
     },
     ChannelDescriptor {
         ch: 7,
         label: "D7",
         gpio: 44,
         color: "#FF7B72",
+        uart: Some("RX"),
     },
 ];
 
@@ -204,12 +280,18 @@ pub struct StatusTelemetry {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct AnalogChannel {
+    pub pin: u8,
+    pub samples_mv: Vec<f32>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct AnalogCapture {
-    pub channels_mv: [Vec<f32>; 2],
+    pub channels: Vec<AnalogChannel>,
     pub sample_rate_hz: u32,
-    /// Fractional sample index of the shared trigger inside the analog vector.
+    /// Fractional sample index of the shared trigger inside each analog vector.
     pub trigger_index: f64,
-    pub skew_us: [u16; 2],
+    pub skew_us: Vec<u16>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -221,6 +303,8 @@ pub struct CaptureTimebase {
     pub digital_t0_us: u64,
     pub adc_t0_us: u64,
     pub adc_trigger_q16: u32,
+    pub analog_mask: u8,
+    pub mode_mask: u16,
     pub gen_freq_hz: u32,
     pub gen_duty: u16,
     pub gen_start_us: u64,

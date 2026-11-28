@@ -51,48 +51,56 @@ their sample grids are different.
 - **Gaps:** the device sets an overrun/abort flag if a DMA or capture gap
   occurs. The UI must not draw across a gap as if it were continuous data.
 
-## Why the analog trigger is not in V0.1
+## Why the analog trigger is not in V0.2
 
-The analog path is sampled at 41.7 kSPS/ch, so a software edge trigger has
-roughly ±12 µs resolution. V0.1 therefore uses the 1 MSPS digital edge as the
-trigger source and extracts the analog window around the same device timestamp.
-Analog edge/window/pulse triggers are a planned extension.
+The analog path uses a multiplexed ADC. With N active AD channels the
+per-channel rate is `ADC total / N`; the per-slot skew is approximately
+`1 / ADC total` (≈12 µs at 83.3 kSPS). A software edge trigger therefore has
+roughly ±(sample period)/2 resolution. V0.2 uses the 1 MSPS digital edge as the
+trigger source and extracts each analog window around the same device
+timestamp. Analog edge/window/pulse triggers are a planned extension.
 
-## Generator time
+## Output time
 
-`gen_start_us` records when the LEDC generator was started. The generated
-square wave is also visible on the captured `D6` lane, so the measured edge is
-the truth. For external equipment, use a loopback/reference channel or a
-hardware sync pulse; do not treat the host command time as the pin transition
-time.
+Each DO channel is a hardware LEDC square or a static level started by the
+device command. Its readback is captured in the digital bit stream, so the
+measured edge on that lane is the truth. For external equipment, use a
+loopback/reference channel or a hardware sync pulse; do not treat the host
+command time as the pin transition time.
 
-## Frame `0xB2`
+## Frame `0xB2` (v2)
 
-Payload is little-endian:
+Payload is little-endian. V1 frames from the first Bench prototype are still
+decoded with the legacy two-analog layout.
 
 | Offset | Size | Field |
 |---|---|---|
-| 0 | 1 | version = 1 |
+| 0 | 1 | version = 2 |
 | 1 | 1 | Bench flags |
 | 2 | 4 | digital rate (Hz) |
 | 6 | 4 | ADC total rate (Hz) |
 | 10 | 4 | ADC per-channel rate (Hz) |
 | 14 | 2 | digital sample count |
-| 16 | 2 | analog sample count per channel |
+| 16 | 2 | analog sample count per active AD channel |
 | 18 | 2 | digital trigger index |
 | 20 | 8 | trigger_us |
 | 28 | 8 | digital_t0_us |
 | 36 | 8 | adc_t0_us |
 | 44 | 4 | adc_trigger_q16 |
-| 48 | 4 | generator frequency (Hz) |
-| 52 | 2 | generator duty (%) |
-| 54 | 8 | generator start (µs) |
-| 62 | 2 | ADC channel 0 skew (µs) |
-| 64 | 2 | ADC channel 1 skew (µs) |
+| 48 | 1 | analog mask (bits D0–D3) |
+| 49 | 2 | mode mask, 2 bits per pin (0 off, 1 AD, 2 DI, 3 DO) |
+| 51 | 1 | reserved |
+| 52 | 4 | legacy generator frequency (0 in v2) |
+| 56 | 2 | legacy generator duty |
+| 58 | 8 | legacy generator start |
 | 66 | N | digital samples, bit 0 = D0 … bit 7 = D7 |
-| … | 2·M | analog channel 0, u16 mV |
-| … | 2·M | analog channel 1, u16 mV |
+| … | 2·M | analog channel for the lowest set analog-mask bit |
+| … | 2·M | analog channel for the next set bit, in ascending pin order |
 | end | 1 | XOR checksum over the whole frame |
 
-Bench flags: bit 0 triggered, bit 1 auto, bit 2 ADC overrun, bit 3 generator
-on, bit 4 self-test, bit 5 ADC clip, bit 6 digital abort/gap.
+Bench flags: bit 0 triggered, bit 1 auto, bit 2 ADC overrun, bit 3 outputs
+active, bit 4 self-test, bit 5 ADC clip, bit 6 digital abort/gap.
+
+Channel commands: `0x33` sets one pin (`pin, mode, output_code, duty`) and
+`0x34` applies the pending eight-pin configuration atomically.
+

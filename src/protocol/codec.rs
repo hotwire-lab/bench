@@ -66,22 +66,22 @@ pub fn build_la_abort_cmd() -> [u8; 8] {
     build_command_frame(CMD_LA_ABORT, 0, 0, 0, 0)
 }
 
-pub fn build_bench_adc_cmd(enable: bool) -> [u8; 8] {
-    build_command_frame(CMD_BENCH_ADC, u8::from(enable), 0, 0, 0)
+pub fn build_bench_selftest_cmd(enable: bool) -> [u8; 8] {
+    build_command_frame(CMD_BENCH_SELFTEST, u8::from(enable), 0, 0, 0)
 }
 
-pub fn build_bench_gen_cmd(enable: bool, freq_id: u8, duty: u8) -> [u8; 8] {
+pub fn build_bench_ch_cfg_cmd(pin: u8, mode: ChannelMode, out_code: u8, out_duty: u8) -> [u8; 8] {
     build_command_frame(
-        CMD_BENCH_GEN,
-        u8::from(enable),
-        freq_id.min(3),
-        duty.clamp(1, 99),
-        0,
+        CMD_BENCH_CH_CFG,
+        pin.min(7),
+        mode.as_u8(),
+        out_code.min(4),
+        out_duty.clamp(1, 99),
     )
 }
 
-pub fn build_bench_selftest_cmd(enable: bool) -> [u8; 8] {
-    build_command_frame(CMD_BENCH_SELFTEST, u8::from(enable), 0, 0, 0)
+pub fn build_bench_apply_cmd() -> [u8; 8] {
+    build_command_frame(CMD_BENCH_APPLY, 0, 0, 0, 0)
 }
 
 pub fn decode_status_telemetry(payload: &[u8]) -> Option<StatusTelemetry> {
@@ -117,12 +117,22 @@ pub fn decode_capture_data(payload: &[u8]) -> Option<CaptureDataFrame> {
     })
 }
 
+fn default_bench_mode_mask() -> u16 {
+    // D0/D1 = Analog, D2-D7 = Digital In.
+    let mut mask = 0u16;
+    for pin in 0..8 {
+        let mode = if pin < 2 { 1u16 } else { 2u16 };
+        mask |= (mode & 0x03) << (pin * 2);
+    }
+    mask
+}
+
 pub fn decode_bench_capture(payload: &[u8]) -> Option<CaptureDataFrame> {
     if payload.len() < 66 {
         return None;
     }
     let version = payload[0];
-    if version != 1 {
+    if version != 1 && version != 2 {
         return None;
     }
     let bench_flags = payload[1];
@@ -137,36 +147,67 @@ pub fn decode_bench_capture(payload: &[u8]) -> Option<CaptureDataFrame> {
     let digital_t0_us = u64::from_le_bytes(payload[28..36].try_into().ok()?);
     let adc_t0_us = u64::from_le_bytes(payload[36..44].try_into().ok()?);
     let adc_trigger_q16 = u32::from_le_bytes([payload[44], payload[45], payload[46], payload[47]]);
-    let gen_freq_hz = u32::from_le_bytes([payload[48], payload[49], payload[50], payload[51]]);
-    let gen_duty = u16::from_le_bytes([payload[52], payload[53]]);
-    let gen_start_us = u64::from_le_bytes(payload[54..62].try_into().ok()?);
-    let skew0 = u16::from_le_bytes([payload[62], payload[63]]);
-    let skew1 = u16::from_le_bytes([payload[64], payload[65]]);
+
+    let (analog_mask, mode_mask, gen_freq_hz, gen_duty, gen_start_us) = if version == 2 {
+        let analog_mask = payload[48] & 0x0F;
+        let mode_mask = u16::from_le_bytes([payload[49], payload[50]]);
+        let gen_freq = u32::from_le_bytes([payload[52], payload[53], payload[54], payload[55]]);
+        let gen_duty = u16::from_le_bytes([payload[56], payload[57]]);
+        let gen_start = u64::from_le_bytes(payload[58..66].try_into().ok()?);
+        (analog_mask, mode_mask, gen_freq, gen_duty, gen_start)
+    } else {
+        let gen_freq = u32::from_le_bytes([payload[48], payload[49], payload[50], payload[51]]);
+        let gen_duty = u16::from_le_bytes([payload[52], payload[53]]);
+        let gen_start = u64::from_le_bytes(payload[54..62].try_into().ok()?);
+        (
+            0x03,
+            default_bench_mode_mask(),
+            gen_freq,
+            gen_duty,
+            gen_start,
+        )
+    };
 
     if digital_count == 0 {
         return None;
     }
     let digital_end = 66 + digital_count;
-    let analog_bytes = adc_count.checked_mul(4)?;
+    let analog_channels = analog_mask.count_ones() as usize;
+    let analog_bytes = adc_count.checked_mul(2)?.checked_mul(analog_channels)?;
     if payload.len() < digital_end + analog_bytes {
         return None;
     }
     let samples = payload[66..digital_end].to_vec();
 
-    let analog = if adc_count > 0 && adc_channel_rate_hz > 0 {
-        let mut ch0 = Vec::with_capacity(adc_count);
-        let mut ch1 = Vec::with_capacity(adc_count);
-        let a0 = &payload[digital_end..digital_end + adc_count * 2];
-        let a1 = &payload[digital_end + adc_count * 2..digital_end + adc_count * 4];
-        for i in 0..adc_count {
-            ch0.push(u16::from_le_bytes([a0[i * 2], a0[i * 2 + 1]]) as f32);
-            ch1.push(u16::from_le_bytes([a1[i * 2], a1[i * 2 + 1]]) as f32);
+    let analog = if adc_count > 0 && adc_channel_rate_hz > 0 && analog_channels > 0 {
+        let mut channels = Vec::with_capacity(analog_channels);
+        let mut skew_us = Vec::with_capacity(analog_channels);
+        let mut offset = digital_end;
+        for pin in 0..4u8 {
+            if analog_mask & (1u8 << pin) == 0 {
+                continue;
+            }
+            let mut data = Vec::with_capacity(adc_count);
+            for i in 0..adc_count {
+                let p = offset + i * 2;
+                data.push(u16::from_le_bytes([payload[p], payload[p + 1]]) as f32);
+            }
+            offset += adc_count * 2;
+            let slot = channels.len() as u32;
+            let skew = (slot * 1_000_000)
+                .checked_div(adc_total_rate_hz)
+                .unwrap_or(0) as u16;
+            channels.push(AnalogChannel {
+                pin,
+                samples_mv: data,
+            });
+            skew_us.push(skew);
         }
         Some(AnalogCapture {
-            channels_mv: [ch0, ch1],
+            channels,
             sample_rate_hz: adc_channel_rate_hz,
             trigger_index: adc_trigger_q16 as f64 / 65536.0,
-            skew_us: [skew0, skew1],
+            skew_us,
         })
     } else {
         None
@@ -192,6 +233,8 @@ pub fn decode_bench_capture(payload: &[u8]) -> Option<CaptureDataFrame> {
             digital_t0_us,
             adc_t0_us,
             adc_trigger_q16,
+            analog_mask,
+            mode_mask,
             gen_freq_hz,
             gen_duty,
             gen_start_us,
@@ -376,8 +419,8 @@ mod tests {
         assert!(!decoded.auto_triggered);
         assert_eq!(decoded.samples, digital);
         let analog = decoded.analog.expect("analog channels");
-        assert_eq!(analog.channels_mv[0], vec![100.0, 2000.0]);
-        assert_eq!(analog.channels_mv[1], vec![300.0, 3100.0]);
+        assert_eq!(analog.channels[0].samples_mv, vec![100.0, 2000.0]);
+        assert_eq!(analog.channels[1].samples_mv, vec![300.0, 3100.0]);
         assert_eq!(analog.trigger_index, 1.0);
         let tb = decoded.timebase.expect("timebase");
         assert_eq!(tb.trigger_us, 1_000);

@@ -64,7 +64,7 @@ def read_frame(port: serial.Serial, timeout_s: float = 8.0) -> bytes | None:
 def parse_bench(frame: bytes) -> dict:
     payload_len = frame[3] | (frame[4] << 8)
     payload = frame[5 : 5 + payload_len]
-    if len(payload) < 66 or payload[0] != 1:
+    if len(payload) < 66 or payload[0] not in (1, 2):
         raise ValueError("bad Bench payload")
     (
         version,
@@ -79,20 +79,28 @@ def parse_bench(frame: bytes) -> dict:
         dig_t0_us,
         adc_t0_us,
         adc_q16,
-        gen_freq,
-        gen_duty,
-        gen_start_us,
-        skew0,
-        skew1,
-    ) = struct.unpack_from("<BBIIIHHHQQQIIH QHH", payload, 0)
+    ) = struct.unpack_from("<BBIIIHHHQQQI", payload, 0)
+
+    if version == 2:
+        analog_mask = payload[48] & 0x0F
+        mode_mask = struct.unpack_from("<H", payload, 49)[0]
+    else:
+        analog_mask = 0x03
+        mode_mask = sum((1 if p < 2 else 2) << (p * 2) for p in range(8))
+
     digital_end = 66 + dig_count
+    if len(payload) < digital_end:
+        raise ValueError("short Bench frame")
     digital = payload[66:digital_end]
-    analog0 = list(struct.unpack_from(f"<{adc_count}H", payload, digital_end)) if adc_count else []
-    analog1 = (
-        list(struct.unpack_from(f"<{adc_count}H", payload, digital_end + 2 * adc_count))
-        if adc_count
-        else []
-    )
+    analog: dict[int, list[int]] = {}
+    offset = digital_end
+    for pin in range(4):
+        if not (analog_mask & (1 << pin)):
+            continue
+        if len(payload) < offset + adc_count * 2:
+            raise ValueError("short analog payload")
+        analog[pin] = list(struct.unpack_from(f"<{adc_count}H", payload, offset)) if adc_count else []
+        offset += adc_count * 2
     return {
         "version": version,
         "flags": flags,
@@ -106,13 +114,12 @@ def parse_bench(frame: bytes) -> dict:
         "dig_t0_us": dig_t0_us,
         "adc_t0_us": adc_t0_us,
         "adc_q16": adc_q16,
-        "gen_freq": gen_freq,
-        "gen_duty": gen_duty,
-        "gen_start_us": gen_start_us,
-        "skew": (skew0, skew1),
+        "analog_mask": analog_mask,
+        "mode_mask": mode_mask,
         "digital": digital,
-        "analog0": analog0,
-        "analog1": analog1,
+        "analog": analog,
+        "analog0": analog.get(0, []),
+        "analog1": analog.get(1, []),
     }
 
 

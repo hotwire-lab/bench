@@ -89,7 +89,7 @@ pub fn TopToolbar(
     view! {
         <HotWireToolbar
             active_tool=ToolId::Bench
-            subtitle="Mixed-Signal · 2A+8D · Rust/WASM"
+            subtitle="Mixed-Signal · 8 CH · AD/DI/DO"
             transport=transport
             identity=identity
             on_connect=on_connect

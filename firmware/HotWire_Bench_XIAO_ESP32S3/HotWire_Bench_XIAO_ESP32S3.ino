@@ -48,7 +48,7 @@
 // Hardware Constants & Channel Mapping
 // -----------------------------------------------------------------------------
 
-#define HOTWIRE_FW_VERSION "0.1.0-bench"
+#define HOTWIRE_FW_VERSION "0.2.0-bench"
 
 static const uint8_t CHANNEL_COUNT = 8;
 #if CONFIG_IDF_TARGET_ESP32C6
@@ -90,6 +90,21 @@ static const uint32_t RATE_PRESETS_HZ[RATE_PRESET_COUNT] = {
 static const uint8_t CMD_BENCH_ADC      = 0x30;
 static const uint8_t CMD_BENCH_GEN      = 0x31;
 static const uint8_t CMD_BENCH_SELFTEST = 0x32;
+static const uint8_t CMD_BENCH_CH_CFG   = 0x33;
+static const uint8_t CMD_BENCH_APPLY    = 0x34;
+
+// Channel modes: 0=Off, 1=Analog (D0-D3 only), 2=Digital In, 3=Digital Out
+static const uint8_t BENCH_MODE_OFF = 0;
+static const uint8_t BENCH_MODE_AD = 1;
+static const uint8_t BENCH_MODE_DI = 2;
+static const uint8_t BENCH_MODE_DO = 3;
+
+// Output codes: 0=Low, 1=High, 2=1 kHz, 3=10 kHz, 4=100 kHz
+static const uint8_t BENCH_OUT_LOW = 0;
+static const uint8_t BENCH_OUT_HIGH = 1;
+static const uint8_t BENCH_OUT_1K = 2;
+static const uint8_t BENCH_OUT_10K = 3;
+static const uint8_t BENCH_OUT_100K = 4;
 
 static const uint8_t BENCH_FLAG_TRIGGERED   = 0x01;
 static const uint8_t BENCH_FLAG_AUTO        = 0x02;
@@ -102,23 +117,29 @@ static const uint8_t BENCH_FLAG_DIG_ABORT   = 0x40;
 static const uint32_t BENCH_ADC_TOTAL_RATE_HZ = 83333UL;
 static const uint16_t BENCH_ADC_RING_CAP = 4096;
 static const uint16_t BENCH_ADC_MAX_OUT = 3072;
-static const uint8_t BENCH_GEN_PIN = 43; // D6
 
-static uint16_t benchAdcRing[2][BENCH_ADC_RING_CAP];
-static uint16_t benchAdcOut[2][BENCH_ADC_MAX_OUT];
+static uint16_t benchAdcRing[4][BENCH_ADC_RING_CAP];
+static uint16_t benchAdcOut[4][BENCH_ADC_MAX_OUT];
 static uint16_t benchCaliLut[4096];
 static uint8_t benchCaliAtten = 0xFF;
 
+static volatile uint8_t benchPinMode[8] = { 1, 1, 2, 2, 2, 2, 2, 2 };
+static volatile uint8_t benchOutCode[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+static volatile uint8_t benchOutDuty[8] = { 50, 50, 50, 50, 50, 50, 50, 50 };
+static volatile uint8_t benchPendingMode[8] = { 1, 1, 2, 2, 2, 2, 2, 2 };
+static volatile uint8_t benchPendingOut[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+static volatile uint8_t benchPendingDuty[8] = { 50, 50, 50, 50, 50, 50, 50, 50 };
+static volatile uint8_t benchAnalogMask = 0x03;
+static volatile uint16_t benchModeMask = 0;
+static volatile bool benchOutputActive = false;
+
 static volatile bool benchAdcEnabled = true;
 static volatile bool benchAdcCaptureActive = false;
-static volatile uint32_t benchAdcWriteCount[2] = { 0, 0 };
+static volatile bool benchAdcConfigDirty = true;
+static volatile uint32_t benchAdcWriteCount[4] = { 0, 0, 0, 0 };
 static volatile uint64_t benchAdcStartUs = 0;
 static volatile uint64_t benchAdcStopUs = 0;
 static volatile bool benchSelfTest = false;
-static volatile bool benchGenOn = false;
-static volatile uint32_t benchGenFreqHz = 0;
-static volatile uint8_t benchGenDuty = 50;
-static volatile uint64_t benchGenStartUs = 0;
 static volatile uint64_t benchDigStartUs = 0;
 static volatile uint64_t benchTrigUs = 0;
 static uint16_t benchAdcCount = 0;
@@ -426,7 +447,7 @@ static void sendCapabilitiesFrame() {
   static const char CAPS_JSON[] =
     "{\"board\":\"XIAO-ESP32-C6\",\"firmware\":\"" HOTWIRE_FW_VERSION "\",\"schema\":2,\"tool\":\"bench\",\"bench\":true,\"channels\":8,"
     "\"maxRateHz\":20000000,\"maxDepth\":32768,\"max_rate_hz\":20000000,\"max_depth\":32768,"
-    "\"analogChannels\":2,\"adcTotalRateHz\":83333,\"features\":[\"mixed\",\"uart\",\"spi\",\"i2c\",\"gen_ledc\",\"selftest\"],"
+    "\"maxChannels\":8,\"analogChannels\":4,\"adcTotalRateHz\":83333,\"modes\":[\"ad\",\"di\",\"do\"],\"uartPins\":[\"D6_TX\",\"D7_RX\"],\"features\":[\"mixed\",\"configurable_channels\",\"uart\",\"spi\",\"i2c\",\"gen_ledc\",\"selftest\"],"
     "\"pins\":["
     "{\"ch\":0,\"label\":\"D0\",\"gpio\":0},"
     "{\"ch\":1,\"label\":\"D1\",\"gpio\":1},"
@@ -441,7 +462,7 @@ static void sendCapabilitiesFrame() {
   static const char CAPS_JSON[] =
     "{\"board\":\"XIAO-ESP32-S3\",\"firmware\":\"" HOTWIRE_FW_VERSION "\",\"schema\":2,\"tool\":\"bench\",\"bench\":true,\"channels\":8,"
     "\"maxRateHz\":20000000,\"maxDepth\":32768,\"max_rate_hz\":20000000,\"max_depth\":32768,"
-    "\"analogChannels\":2,\"adcTotalRateHz\":83333,\"features\":[\"mixed\",\"uart\",\"spi\",\"i2c\",\"gen_ledc\",\"selftest\"],"
+    "\"maxChannels\":8,\"analogChannels\":4,\"adcTotalRateHz\":83333,\"modes\":[\"ad\",\"di\",\"do\"],\"uartPins\":[\"D6_TX\",\"D7_RX\"],\"features\":[\"mixed\",\"configurable_channels\",\"uart\",\"spi\",\"i2c\",\"gen_ledc\",\"selftest\"],"
     "\"pins\":["
     "{\"ch\":0,\"label\":\"D0\",\"gpio\":1},"
     "{\"ch\":1,\"label\":\"D1\",\"gpio\":2},"
@@ -1079,8 +1100,21 @@ static void benchBuildCaliLut() {
   benchCaliAtten = 3;
 }
 
+static void benchStopAdc() {
+  if (benchAdcHandle) {
+    if (benchAdcInited) adc_continuous_stop(benchAdcHandle);
+    adc_continuous_deinit(benchAdcHandle);
+    benchAdcHandle = nullptr;
+  }
+  benchAdcInited = false;
+}
+
 static bool benchInitAdc() {
   benchBuildCaliLut();
+  benchStopAdc();
+  const uint8_t mask = benchAnalogMask & 0x0F;
+  if (mask == 0) return true;
+
   adc_continuous_handle_cfg_t hc = {};
   hc.max_store_buf_size = 4096;
   hc.conv_frame_size = 1024;
@@ -1089,18 +1123,19 @@ static bool benchInitAdc() {
     return false;
   }
 
-  adc_digi_pattern_config_t pat[2] = {};
-  pat[0].atten = ADC_ATTEN_DB_12;
-  pat[0].channel = ADC_CHANNEL_0; // D0 / GPIO1
-  pat[0].unit = ADC_UNIT_1;
-  pat[0].bit_width = ADC_BITWIDTH_12;
-  pat[1].atten = ADC_ATTEN_DB_12;
-  pat[1].channel = ADC_CHANNEL_1; // D1 / GPIO2
-  pat[1].unit = ADC_UNIT_1;
-  pat[1].bit_width = ADC_BITWIDTH_12;
+  adc_digi_pattern_config_t pat[4] = {};
+  uint8_t count = 0;
+  for (uint8_t bit = 0; bit < 4; ++bit) {
+    if ((mask & (1U << bit)) == 0) continue;
+    pat[count].atten = ADC_ATTEN_DB_12;
+    pat[count].channel = (adc_channel_t)bit; // D0-D3 = ADC1_CH0..3
+    pat[count].unit = ADC_UNIT_1;
+    pat[count].bit_width = ADC_BITWIDTH_12;
+    count++;
+  }
 
   adc_continuous_config_t cfg = {};
-  cfg.pattern_num = 2;
+  cfg.pattern_num = count;
   cfg.adc_pattern = pat;
   cfg.sample_freq_hz = BENCH_ADC_TOTAL_RATE_HZ;
   cfg.conv_mode = ADC_CONV_SINGLE_UNIT_1;
@@ -1132,15 +1167,16 @@ static volatile uint8_t benchStage = 0;
 static void benchAdcTask(void* arg) {
   (void)arg;
   uint8_t buf[2048];
-  if (!benchAdcInited) {
-    benchInitAdc();
-    if (benchAdcInited) {
-      sendTextLocked("\r\n[bench] ADC ready on core 0\r\n");
-    } else {
-      sendTextLocked("\r\n[bench] ADC init FAILED\r\n");
-    }
-  }
   while (true) {
+    if (benchAdcConfigDirty) {
+      benchAdcConfigDirty = false;
+      benchStopAdc();
+      if (benchAnalogMask != 0) {
+        if (!benchInitAdc()) {
+          sendTextLocked("\r\n[bench] ADC init FAILED\r\n");
+        }
+      }
+    }
     if (!benchAdcInited || benchAdcHandle == nullptr) {
       vTaskDelay(pdMS_TO_TICKS(20));
       continue;
@@ -1164,7 +1200,7 @@ static void benchAdcTask(void* arg) {
     for (uint32_t i = 0; i + SOC_ADC_DIGI_RESULT_BYTES <= ret; i += SOC_ADC_DIGI_RESULT_BYTES) {
       const adc_digi_output_data_t* p = (const adc_digi_output_data_t*)&buf[i];
       const uint8_t ch = p->type2.channel;
-      if (ch > 1) {
+      if (ch > 3 || (benchAnalogMask & (1U << ch)) == 0) {
         benchAdcSkipped++;
         continue;
       }
@@ -1179,8 +1215,7 @@ static void benchAdcTask(void* arg) {
 
 static void benchSetCapture(bool active) {
   if (active) {
-    benchAdcWriteCount[0] = 0;
-    benchAdcWriteCount[1] = 0;
+    for (uint8_t ch = 0; ch < 4; ++ch) benchAdcWriteCount[ch] = 0;
     benchAdcStartUs = (uint64_t)esp_timer_get_time();
     benchAdcStopUs = 0;
     benchAdcCaptureActive = true;
@@ -1190,46 +1225,68 @@ static void benchSetCapture(bool active) {
   }
 }
 
-static void benchApplyGenerator(uint8_t enable, uint8_t freqId, uint8_t duty) {
-  static const uint32_t freqs[4] = { 1000, 10000, 100000, 1000000 };
-  if (!enable) {
-    ledcDetach(BENCH_GEN_PIN);
-    pinMode(BENCH_GEN_PIN, INPUT);
-    benchGenOn = false;
-    benchGenFreqHz = 0;
+static void benchApplyOutput(uint8_t pin, uint8_t code, uint8_t duty) {
+  static const uint32_t freqs[3] = { 1000, 10000, 100000 };
+  ledcDetach(pin);
+  if (code <= BENCH_OUT_HIGH) {
+    pinMode(pin, OUTPUT);
+    gpio_set_direction((gpio_num_t)pin, GPIO_MODE_INPUT_OUTPUT);
+    digitalWrite(pin, code == BENCH_OUT_HIGH ? HIGH : LOW);
     return;
   }
-  if (freqId > 3) freqId = 1;
+  uint8_t idx = code - BENCH_OUT_1K;
+  if (idx > 2) idx = 1;
   if (duty < 1) duty = 1;
   if (duty > 99) duty = 99;
-  ledcDetach(BENCH_GEN_PIN);
-  ledcAttach(BENCH_GEN_PIN, freqs[freqId], 8);
-  ledcWrite(BENCH_GEN_PIN, ((uint32_t)duty * 255U) / 100U);
-  benchGenOn = true;
-  benchGenFreqHz = freqs[freqId];
-  benchGenDuty = duty;
-  benchGenStartUs = (uint64_t)esp_timer_get_time();
+  ledcAttach(pin, freqs[idx], 8);
+  ledcWrite(pin, ((uint32_t)duty * 255U) / 100U);
+}
+
+static void benchApplyChannelConfig() {
+  benchAdcCaptureActive = false;
+  benchSelfTest = false;
+  Serial1.end();
+  uint8_t analogMask = 0;
+  uint16_t modeMask = 0;
+  bool outputs = false;
+
+  for (uint8_t pin = 0; pin < 8; ++pin) {
+    ledcDetach(CHANNEL_PINS[pin]);
+    pinMode(CHANNEL_PINS[pin], INPUT);
+  }
+  for (uint8_t pin = 0; pin < 8; ++pin) {
+    const uint8_t mode = benchPinMode[pin];
+    const uint8_t enc = (mode <= BENCH_MODE_DO) ? mode : BENCH_MODE_DI;
+    modeMask |= (uint16_t)(enc & 0x03U) << (pin * 2);
+    if (mode == BENCH_MODE_AD && pin < 4) {
+      analogMask |= (uint8_t)(1U << pin);
+      pinMode(CHANNEL_PINS[pin], INPUT);
+    } else if (mode == BENCH_MODE_DO) {
+      benchApplyOutput(CHANNEL_PINS[pin], benchOutCode[pin], benchOutDuty[pin]);
+      outputs = true;
+    } else {
+      pinMode(CHANNEL_PINS[pin], INPUT);
+    }
+  }
+  benchAnalogMask = analogMask;
+  benchModeMask = modeMask;
+  benchOutputActive = outputs;
+  benchAdcConfigDirty = true;
 }
 
 static void benchSetSelfTest(bool on) {
   if (on) {
-    ledcDetach(1);
-    ledcAttach(1, 1000, 8);
-    ledcWrite(1, 128);
+    benchSelfTest = true;
+    benchApplyOutput(1, BENCH_OUT_1K, 50);
     ledcDetach(2);
     ledcAttach(2, 2000, 8);
     ledcWrite(2, 128);
-    benchApplyGenerator(1, 1, 50); // D6 = 10 kHz
+    benchApplyOutput(43, BENCH_OUT_10K, 50);   // D6 = 10 kHz
     Serial1.begin(115200, SERIAL_8N1, -1, 44); // D7
-    benchSelfTest = true;
   } else {
     benchSelfTest = false;
     Serial1.end();
-    ledcDetach(1);
-    ledcDetach(2);
-    pinMode(1, INPUT);
-    pinMode(2, INPUT);
-    benchApplyGenerator(0, 0, 0);
+    benchApplyChannelConfig();
   }
 }
 
@@ -1259,18 +1316,36 @@ static void put_u64(uint8_t* p, uint64_t v) {
   for (uint8_t i = 0; i < 8; ++i) p[i] = (uint8_t)((v >> (8U * i)) & 0xFFU);
 }
 
+static uint8_t benchAnalogCount() {
+  uint8_t n = 0;
+  for (uint8_t bit = 0; bit < 4; ++bit) {
+    if (benchAnalogMask & (1U << bit)) n++;
+  }
+  return n;
+}
+
+static uint8_t benchFirstAnalog() {
+  for (uint8_t bit = 0; bit < 4; ++bit) {
+    if (benchAnalogMask & (1U << bit)) return bit;
+  }
+  return 0xFF;
+}
+
 static void benchExtractAnalog(uint32_t digRateHz, uint32_t digCount, uint16_t trigIndex) {
   benchAdcCount = 0;
   benchAdcTrigIndex = 0;
-  if (!benchAdcInited || benchAdcWriteCount[0] == 0 || digRateHz == 0) {
+  const uint8_t mask = benchAnalogMask & 0x0F;
+  const uint8_t first = benchFirstAnalog();
+  const uint8_t analogCount = benchAnalogCount();
+  if (!benchAdcInited || mask == 0 || first == 0xFF || benchAdcWriteCount[first] == 0 || digRateHz == 0) {
     benchAdcTotalRateMeasured = BENCH_ADC_TOTAL_RATE_HZ;
     return;
   }
 
   const uint64_t elapsed = (benchAdcStopUs > benchAdcStartUs) ? (benchAdcStopUs - benchAdcStartUs) : 1;
-  uint32_t chMeasured = (uint32_t)(((uint64_t)benchAdcWriteCount[0] * 1000000ULL) / elapsed);
-  if (chMeasured < 500) chMeasured = BENCH_ADC_TOTAL_RATE_HZ / 2U;
-  benchAdcTotalRateMeasured = chMeasured * 2U;
+  uint32_t chMeasured = (uint32_t)(((uint64_t)benchAdcWriteCount[first] * 1000000ULL) / elapsed);
+  if (chMeasured < 500) chMeasured = BENCH_ADC_TOTAL_RATE_HZ / (analogCount ? analogCount : 1U);
+  benchAdcTotalRateMeasured = chMeasured * analogCount;
   const uint32_t chRate = chMeasured;
 
   const uint64_t digEndUs = benchDigStartUs + ((uint64_t)digCount * 1000000ULL) / digRateHz;
@@ -1279,7 +1354,7 @@ static void benchExtractAnalog(uint32_t digRateHz, uint32_t digCount, uint16_t t
     startIdx = (int64_t)(((benchDigStartUs - benchAdcStartUs) * chRate) / 1000000ULL);
   }
   int64_t endIdx = (int64_t)(((digEndUs - benchAdcStartUs) * chRate) / 1000000ULL);
-  const int64_t last = (int64_t)benchAdcWriteCount[0] - 1;
+  const int64_t last = (int64_t)benchAdcWriteCount[first] - 1;
   if (endIdx > last) endIdx = last;
   if (startIdx < 0) startIdx = 0;
   if (startIdx > endIdx) return;
@@ -1294,15 +1369,17 @@ static void benchExtractAnalog(uint32_t digRateHz, uint32_t digCount, uint16_t t
   benchAdcTrigIndex = (uint16_t)(trigIdx - startIdx);
   if (benchAdcTrigIndex >= benchAdcCount) benchAdcTrigIndex = benchAdcCount ? benchAdcCount - 1 : 0;
 
-  for (uint32_t i = 0; i < count; ++i) {
-    const uint32_t abs = (uint32_t)(startIdx + (int64_t)i);
-    benchAdcOut[0][i] = benchAdcRing[0][abs & (BENCH_ADC_RING_CAP - 1)];
-    benchAdcOut[1][i] = benchAdcRing[1][abs & (BENCH_ADC_RING_CAP - 1)];
+  for (uint8_t bit = 0; bit < 4; ++bit) {
+    if ((mask & (1U << bit)) == 0) continue;
+    for (uint32_t i = 0; i < count; ++i) {
+      const uint32_t abs = (uint32_t)(startIdx + (int64_t)i);
+      benchAdcOut[bit][i] = benchAdcRing[bit][abs & (BENCH_ADC_RING_CAP - 1)];
+    }
   }
 }
 
 // -----------------------------------------------------------------------------
-// Bench mixed-signal capture frame (0xB2)
+// Bench mixed-signal capture frame (0xB2 v2)
 // -----------------------------------------------------------------------------
 
 static void sendBenchCaptureFrame(
@@ -1312,7 +1389,8 @@ static void sendBenchCaptureFrame(
   uint32_t sampleCount
 ) {
   const uint16_t adcCount = benchAdcCount;
-  const uint16_t payloadLen = (uint16_t)(66U + sampleCount + (uint32_t)adcCount * 4U);
+  const uint8_t analogCount = benchAnalogCount();
+  const uint16_t payloadLen = (uint16_t)(66U + sampleCount + (uint32_t)adcCount * 2U * analogCount);
   benchLastAdcCount = adcCount;
   benchLastDigCount = sampleCount;
   benchLastPayload = payloadLen;
@@ -1323,18 +1401,18 @@ static void sendBenchCaptureFrame(
   header[3] = (uint8_t)(payloadLen & 0xFFU);
   header[4] = (uint8_t)((payloadLen >> 8) & 0xFFU);
   uint8_t* p = &header[5];
-  p[0] = 1; // payload version
+  p[0] = 2; // payload version 2: configurable channels
   uint8_t flags = 0;
   if (laFlags & LA_FLAG_TRIGGERED) flags |= BENCH_FLAG_TRIGGERED;
   if (laFlags & LA_FLAG_AUTO_TIMEOUT) flags |= BENCH_FLAG_AUTO;
   if (laFlags & LA_FLAG_ABORTED_EARLY) flags |= BENCH_FLAG_DIG_ABORT;
-  if (benchGenOn) flags |= BENCH_FLAG_GEN_ON;
+  if (benchOutputActive) flags |= BENCH_FLAG_GEN_ON;
   if (benchSelfTest) flags |= BENCH_FLAG_SELFTEST;
-  if (adcCount == 0 && benchAdcEnabled) flags |= BENCH_FLAG_ADC_OVERRUN;
+  if (adcCount == 0 && benchAnalogMask != 0) flags |= BENCH_FLAG_ADC_OVERRUN;
   p[1] = flags;
 
-  const uint32_t adcTotal = benchAdcTotalRateMeasured;
-  const uint32_t adcCh = adcTotal / 2U;
+  const uint32_t adcTotal = (analogCount == 0) ? 0 : benchAdcTotalRateMeasured;
+  const uint32_t adcCh = (analogCount == 0) ? 0 : adcTotal / analogCount;
   put_u32(p + 2, digRateHz);
   put_u32(p + 6, adcTotal);
   put_u32(p + 10, adcCh);
@@ -1345,18 +1423,20 @@ static void sendBenchCaptureFrame(
   put_u64(p + 28, benchDigStartUs);
   put_u64(p + 36, benchAdcStartUs);
   put_u32(p + 44, (uint32_t)benchAdcTrigIndex << 16);
-  put_u32(p + 48, benchGenFreqHz);
-  put_u16(p + 52, benchGenDuty);
-  put_u64(p + 54, benchGenStartUs);
-  put_u16(p + 62, 0);
-  put_u16(p + 64, (uint16_t)(1000000UL / (adcTotal ? adcTotal : BENCH_ADC_TOTAL_RATE_HZ)));
+  p[48] = benchAnalogMask & 0x0F;
+  put_u16(p + 49, benchModeMask);
+  p[51] = 0;
+  put_u32(p + 52, 0); // legacy generator fields
+  put_u16(p + 56, 0);
+  put_u64(p + 58, 0);
 
   uint8_t xorSum = 0;
   for (size_t i = 0; i < sizeof(header); ++i) xorSum ^= header[i];
   for (uint32_t i = 0; i < sampleCount; ++i) xorSum ^= captureBuffer[i];
-  for (uint16_t ch = 0; ch < 2; ++ch) {
+  for (uint8_t bit = 0; bit < 4; ++bit) {
+    if ((benchAnalogMask & (1U << bit)) == 0) continue;
     for (uint16_t i = 0; i < adcCount; ++i) {
-      const uint16_t v = benchAdcOut[ch][i];
+      const uint16_t v = benchAdcOut[bit][i];
       xorSum ^= (uint8_t)(v & 0xFFU);
       xorSum ^= (uint8_t)(v >> 8);
     }
@@ -1365,9 +1445,9 @@ static void sendBenchCaptureFrame(
   if (txMutex) xSemaphoreTake(txMutex, portMAX_DELAY);
   writeChunkedLocked(header, sizeof(header));
   if (sampleCount) writeChunkedLocked(captureBuffer, sampleCount);
-  if (adcCount) {
-    writeChunkedLocked((const uint8_t*)benchAdcOut[0], (size_t)adcCount * 2U);
-    writeChunkedLocked((const uint8_t*)benchAdcOut[1], (size_t)adcCount * 2U);
+  for (uint8_t bit = 0; bit < 4; ++bit) {
+    if ((benchAnalogMask & (1U << bit)) == 0) continue;
+    if (adcCount) writeChunkedLocked((const uint8_t*)benchAdcOut[bit], (size_t)adcCount * 2U);
   }
   writeChunkedLocked(&xorSum, 1);
   if (txMutex) xSemaphoreGive(txMutex);
@@ -1857,21 +1937,24 @@ static void dispatchBinaryCommand(const uint8_t cmd[8]) {
       if (p1 == 2) {
         char msg[160];
         snprintf(msg, sizeof(msg),
-          "\r\n[bench] adcInit=%u blocks=%lu errors=%lu cap=%u count0=%lu count1=%lu frames=%lu lastAdc=%lu lastDig=%lu lastPl=%lu\r\n",
+          "\r\n[bench] adcInit=%u blocks=%lu errors=%lu cap=%u c0=%lu c1=%lu c2=%lu c3=%lu frames=%lu lastAdc=%lu lastDig=%lu lastPl=%lu\r\n",
           (unsigned)benchAdcInited,
           (unsigned long)benchAdcReadBlocks,
           (unsigned long)benchAdcReadErrors,
           (unsigned)benchAdcCaptureActive,
           (unsigned long)benchAdcWriteCount[0],
           (unsigned long)benchAdcWriteCount[1],
+          (unsigned long)benchAdcWriteCount[2],
+          (unsigned long)benchAdcWriteCount[3],
           (unsigned long)benchFrameCount,
           (unsigned long)benchLastAdcCount,
           (unsigned long)benchLastDigCount,
           (unsigned long)benchLastPayload);
         snprintf(msg + strlen(msg), sizeof(msg) - strlen(msg),
-          "stage=%u activeBlocks=%lu skipped=%lu\r\n",
+          "stage=%u activeBlocks=%lu skipped=%lu mask=0x%02x mode=0x%04x\r\n",
           (unsigned)benchStage, (unsigned long)benchAdcActiveBlocks,
-          (unsigned long)benchAdcSkipped);
+          (unsigned long)benchAdcSkipped, (unsigned)benchAnalogMask,
+          (unsigned)benchModeMask);
         sendTextLocked(msg);
       } else {
         benchAdcEnabled = (p1 != 0);
@@ -1879,7 +1962,34 @@ static void dispatchBinaryCommand(const uint8_t cmd[8]) {
       break;
 
     case CMD_BENCH_GEN:
-      benchApplyGenerator(p1, p2, p3);
+      // Legacy single-generator API: map to D6 as a digital output.
+      benchPendingMode[6] = p1 ? BENCH_MODE_DO : BENCH_MODE_DI;
+      benchPendingOut[6] = p1 ? (uint8_t)(BENCH_OUT_1K + (p2 > 2 ? 2 : p2)) : BENCH_OUT_LOW;
+      benchPendingDuty[6] = p3 ? p3 : 50;
+      for (uint8_t i = 0; i < 8; ++i) {
+        benchPinMode[i] = benchPendingMode[i];
+        benchOutCode[i] = benchPendingOut[i];
+        benchOutDuty[i] = benchPendingDuty[i];
+      }
+      benchApplyChannelConfig();
+      break;
+
+    case CMD_BENCH_CH_CFG:
+      if (p1 < 8) {
+        benchPendingMode[p1] = (p2 <= BENCH_MODE_DO) ? p2 : BENCH_MODE_DI;
+        if (p1 > 3 && benchPendingMode[p1] == BENCH_MODE_AD) benchPendingMode[p1] = BENCH_MODE_DI;
+        benchPendingOut[p1] = (p3 <= BENCH_OUT_100K) ? p3 : BENCH_OUT_LOW;
+        benchPendingDuty[p1] = (p4 >= 1 && p4 <= 99) ? p4 : 50;
+      }
+      break;
+
+    case CMD_BENCH_APPLY:
+      for (uint8_t i = 0; i < 8; ++i) {
+        benchPinMode[i] = benchPendingMode[i];
+        benchOutCode[i] = benchPendingOut[i];
+        benchOutDuty[i] = benchPendingDuty[i];
+      }
+      benchApplyChannelConfig();
       break;
 
     case CMD_BENCH_SELFTEST:
@@ -2152,6 +2262,7 @@ void setup() {
   Serial.setRxBufferSize(1024);
 #endif
   Serial.begin(115200);
+  benchApplyChannelConfig();
 
   static const BaseType_t LA_CAPTURE_CORE = (SOC_CPU_CORES_NUM > 1) ? 1 : 0;
   xTaskCreatePinnedToCore(
@@ -2207,4 +2318,7 @@ void setup() {
 void loop() {
   vTaskDelay(pdMS_TO_TICKS(1000));
 }
+
+
+
 

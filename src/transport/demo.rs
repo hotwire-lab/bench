@@ -87,7 +87,7 @@ impl DemoSimulator {
             })
             .collect();
         let json = format!(
-            r#"{{"board":"XIAO-ESP32-S3","firmware":"0.1.0-bench-demo","schema":2,"tool":"bench","bench":true,"channels":8,"analogChannels":2,"maxRateHz":20000000,"maxDepth":32768,"pins":[{}]}}"#,
+            r#"{{"board":"XIAO-ESP32-S3","firmware":"0.2.0-bench-demo","schema":2,"tool":"bench","bench":true,"channels":8,"maxChannels":8,"analogChannels":4,"modes":["ad","di","do"],"maxRateHz":20000000,"maxDepth":32768,"pins":[{}]}}"#,
             pins.join(",")
         );
         encode_response_frame(TYPE_BOARD_CAPABILITIES, json.as_bytes())

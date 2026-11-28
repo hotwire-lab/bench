@@ -1,12 +1,12 @@
 [package]
 name = "hotwire-bench"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "HotWire Bench - mixed-signal oscilloscope, logic analyzer, protocol decoder & generator (Rust/WASM)"
+description = "HotWire Bench V0.2 - configurable mixed-signal scope, logic analyzer, protocol decoder and per-pin outputs (Rust/WASM)"
 license = "Apache-2.0"
 
 [dependencies]
-hotwire-core = { git = "https://github.com/hotwire-lab/hotwire-core", tag = "v0.7.0" }
+hotwire-core = { git = "https://github.com/hotwire-lab/hotwire-core", tag = "v0.7.1" }
 leptos = { version = "0.7", features = ["csr"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
@@ -55,5 +55,7 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = "symbols"
+
+
 
 

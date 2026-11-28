@@ -717,7 +717,14 @@ pub fn export_capture_to_csv(capture: &CaptureDataFrame, channel_names: &[String
 
     let mut out = String::with_capacity(capture.samples.len() * 44 + 128);
     let analog = capture.analog.as_ref();
-    let analog_header = if analog.is_some() { ",A0_mV,A1_mV" } else { "" };
+    let analog_header = analog
+        .map(|a| {
+            a.channels
+                .iter()
+                .map(|c| format!(",D{}_mV", c.pin))
+                .collect::<String>()
+        })
+        .unwrap_or_default();
     let _ = writeln!(
         out,
         "sample_index,time_s,{}{}",
@@ -744,17 +751,14 @@ pub fn export_capture_to_csv(capture: &CaptureDataFrame, channel_names: &[String
         if let Some(a) = analog {
             let idx = a.trigger_index + (i as f64 - trig) / rate * a.sample_rate_hz.max(1) as f64;
             let idx = idx.round();
-            let a0 = if idx >= 0.0 {
-                a.channels_mv[0].get(idx as usize).copied().unwrap_or(0.0)
-            } else {
-                0.0
-            };
-            let a1 = if idx >= 0.0 {
-                a.channels_mv[1].get(idx as usize).copied().unwrap_or(0.0)
-            } else {
-                0.0
-            };
-            let _ = write!(out, ",{a0:.1},{a1:.1}");
+            for channel in &a.channels {
+                let value = if idx >= 0.0 {
+                    channel.samples_mv.get(idx as usize).copied().unwrap_or(0.0)
+                } else {
+                    0.0
+                };
+                let _ = write!(out, ",{value:.1}");
+            }
         }
         out.push('\n');
     }

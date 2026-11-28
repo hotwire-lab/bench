@@ -9,9 +9,11 @@ use wasm_bindgen::JsCast;
 use crate::protocol::decoders::DecodedFrameAnnotation;
 use crate::protocol::time_format::format_frequency;
 use crate::protocol::types::{
-    CaptureDataFrame, BENCH_FLAG_ADC_CLIP, BENCH_FLAG_ADC_OVERRUN, BENCH_FLAG_GEN_ON,
-    BENCH_FLAG_SELFTEST, CHANNELS,
+    CaptureDataFrame, ChannelMode, ChannelSetup, BENCH_FLAG_ADC_CLIP, BENCH_FLAG_ADC_OVERRUN,
+    BENCH_FLAG_GEN_ON, BENCH_FLAG_SELFTEST, CHANNELS,
 };
+
+const TAG_W: f64 = 68.0;
 
 #[derive(Debug, Clone, Copy)]
 pub enum WaveformCommand {
@@ -60,6 +62,10 @@ fn format_time_us(us: f64) -> String {
     }
 }
 
+fn mode_of(setup: &[ChannelSetup; 8], pin: usize) -> ChannelMode {
+    setup.get(pin).map(|c| c.mode).unwrap_or(ChannelMode::Off)
+}
+
 #[component]
 pub fn BenchCanvas(
     capture: RwSignal<Option<CaptureDataFrame>>,
@@ -69,6 +75,7 @@ pub fn BenchCanvas(
     on_select_frame: Callback<DecodedFrameAnnotation>,
     channel_labels: RwSignal<[String; 8]>,
     command: RwSignal<Option<(u64, WaveformCommand)>>,
+    channel_setup: RwSignal<[ChannelSetup; 8]>,
 ) -> impl IntoView {
     let canvas_ref = NodeRef::<html::Canvas>::new();
     let view = RwSignal::new(View {
@@ -78,9 +85,13 @@ pub fn BenchCanvas(
     let cursor_us = RwSignal::new(None::<f64>);
     let show_cursors = RwSignal::new(false);
     let mouse_us = RwSignal::new(None::<f64>);
+    let offsets = RwSignal::new([0.0f64; 8]);
     let pointers: StoredValue<HashMap<i32, (f64, f64)>> = StoredValue::new(HashMap::new());
     let pinch_start: StoredValue<Option<(f64, f64, f64)>> = StoredValue::new(None);
     let drag_start: StoredValue<Option<(f64, f64, f64)>> = StoredValue::new(None);
+    let channel_drag: StoredValue<Option<(usize, f64, f64)>> = StoredValue::new(None);
+    let tag_hits: StoredValue<Vec<(usize, f64, f64)>> = StoredValue::new(Vec::new());
+    let prev_modes: StoredValue<[u8; 8]> = StoredValue::new([0; 8]);
     let prev_capture_len = StoredValue::new(0usize);
 
     let fit = move || {
@@ -100,37 +111,36 @@ pub fn BenchCanvas(
         let Some(cap) = capture.get() else {
             return;
         };
-        if cap.samples.len() != prev_capture_len.get_value() || prev_capture_len.get_value() == 0 {
+        if prev_capture_len.get_value() == 0 || cap.samples.len() != prev_capture_len.get_value() {
             prev_capture_len.set_value(cap.samples.len());
             fit();
         }
     });
 
     Effect::new(move |_| {
+        let setup = channel_setup.get();
+        let modes = setup.map(|c| c.mode.as_u8());
+        if modes != prev_modes.get_value() {
+            prev_modes.set_value(modes);
+            offsets.set([0.0; 8]);
+        }
+    });
+
+    Effect::new(move |_| {
         if let Some((_, cmd)) = command.get() {
             match cmd {
-                WaveformCommand::ZoomIn => {
-                    view.update(|v| {
-                        v.start_us += v.span_us * 0.15;
-                        v.span_us *= 0.7;
-                    });
-                }
-                WaveformCommand::ZoomOut => {
-                    view.update(|v| {
-                        v.start_us -= v.span_us * 0.2142857;
-                        v.span_us *= 1.0 / 0.7;
-                    });
-                }
-                WaveformCommand::PanByFraction(f) => {
-                    view.update(|v| v.start_us += v.span_us * f);
-                }
+                WaveformCommand::ZoomIn => view.update(|v| {
+                    v.start_us += v.span_us * 0.15;
+                    v.span_us *= 0.7;
+                }),
+                WaveformCommand::ZoomOut => view.update(|v| {
+                    v.start_us -= v.span_us * 0.2142857;
+                    v.span_us *= 1.0 / 0.7;
+                }),
+                WaveformCommand::PanByFraction(f) => view.update(|v| v.start_us += v.span_us * f),
                 WaveformCommand::FitAll => fit(),
-                WaveformCommand::JumpToTrigger => {
-                    view.update(|v| v.start_us = -v.span_us * 0.5);
-                }
-                WaveformCommand::ToggleCursors => {
-                    show_cursors.update(|v| *v = !*v);
-                }
+                WaveformCommand::JumpToTrigger => view.update(|v| v.start_us = -v.span_us * 0.5),
+                WaveformCommand::ToggleCursors => show_cursors.update(|v| *v = !*v),
                 WaveformCommand::FocusSampleRange { start, end } => {
                     if let Some(cap) = capture.get_untracked() {
                         let rate = cap.sample_rate_hz.max(1) as f64;
@@ -172,30 +182,51 @@ pub fn BenchCanvas(
         let cap_opt = capture.get_untracked();
         let frames = decoded_frames.get_untracked();
         let labels = channel_labels.get_untracked();
+        let setup = channel_setup.get_untracked();
+        let user_offsets = offsets.get_untracked();
         let sel = selected_frame_id.get_untracked();
         let cursor = cursor_us.get_untracked();
         let mouse = mouse_us.get_untracked();
 
-        let time_to_x = |t: f64| ((t - v.start_us) / v.span_us) * width;
-        let x_to_time = |x: f64| v.start_us + (x / width) * v.span_us;
+        let time_to_x = |t: f64| TAG_W + ((t - v.start_us) / v.span_us) * (width - TAG_W);
+        let x_to_time = |x: f64| v.start_us + ((x - TAG_W) / (width - TAG_W).max(1.0)) * v.span_us;
 
         ctx.set_fill_style_str("#0b0e12");
         ctx.fill_rect(0.0, 0.0, width, height);
+        ctx.set_fill_style_str("#0c1015");
+        ctx.fill_rect(0.0, 0.0, TAG_W, height);
+        ctx.set_stroke_style_str("#1b212b");
+        ctx.begin_path();
+        ctx.move_to(TAG_W - 0.5, 0.0);
+        ctx.line_to(TAG_W - 0.5, height);
+        ctx.stroke();
 
         let ruler_h = 28.0;
-        let analog_h = if cap_opt.as_ref().and_then(|c| c.analog.as_ref()).is_some() {
-            (height * 0.32).clamp(90.0, 220.0)
-        } else {
+        let analog_pins: Vec<usize> = (0..8)
+            .filter(|&p| mode_of(&setup, p) == ChannelMode::Analog)
+            .collect();
+        let digital_pins: Vec<usize> = (0..8)
+            .filter(|&p| {
+                matches!(
+                    mode_of(&setup, p),
+                    ChannelMode::DigitalIn | ChannelMode::DigitalOut
+                )
+            })
+            .collect();
+        let analog_h = if analog_pins.is_empty() {
             0.0
+        } else if digital_pins.is_empty() {
+            height - ruler_h
+        } else {
+            ((height - ruler_h) * 0.54).clamp(140.0, height - ruler_h - 80.0)
         };
         let digital_top = ruler_h + analog_h;
-        let lane_h = ((height - digital_top) / 8.0).max(18.0);
+        let digital_h = height - digital_top;
 
+        // Ruler + shared vertical grid
         ctx.set_fill_style_str("#11151b");
-        ctx.fill_rect(0.0, 0.0, width, ruler_h);
-
-        // Time grid + ruler
-        let step = nice_step(v.span_us / ((width / 100.0).max(3.0)));
+        ctx.fill_rect(TAG_W, 0.0, width - TAG_W, ruler_h);
+        let step = nice_step(v.span_us / (((width - TAG_W) / 100.0).max(3.0)));
         let first = (v.start_us / step).ceil() as i64;
         let last = ((v.start_us + v.span_us) / step).floor() as i64;
         ctx.set_font("11px 'IBM Plex Mono', ui-monospace, monospace");
@@ -204,7 +235,7 @@ pub fn BenchCanvas(
         for k in first..=last {
             let t = k as f64 * step;
             let x = time_to_x(t).round() + 0.5;
-            if x < 0.0 || x > width {
+            if x < TAG_W || x > width {
                 continue;
             }
             ctx.set_stroke_style_str("#1e2633");
@@ -222,335 +253,379 @@ pub fn BenchCanvas(
             let _ = ctx.fill_text(&format_time_us(t), x + 4.0, ruler_h / 2.0);
         }
 
-        // Trigger line at t=0
-        let tx = time_to_x(0.0).round() + 0.5;
-        if tx >= 0.0 && tx <= width {
-            ctx.set_stroke_style_str("#f0883e");
-            ctx.set_line_width(1.25);
-            ctx.begin_path();
-            ctx.move_to(tx, ruler_h);
-            ctx.line_to(tx, height);
-            ctx.stroke();
-        }
+        let mut hits = Vec::new();
+        if let Some(cap) = cap_opt.as_ref() {
+            let rate = cap.sample_rate_hz.max(1) as f64;
+            let trig = cap.trigger_index as f64;
+            let total = cap.samples.len();
+            let sample_time = |i: usize| ((i as f64) - trig) / rate * 1_000_000.0;
+            let x_to_sample = |x: f64| trig + x_to_time(x) / 1_000_000.0 * rate;
 
-        let Some(cap) = cap_opt.as_ref() else {
+            // Analog area: one shared plot, one draggable ground per channel.
+            if analog_h > 0.0 {
+                ctx.set_fill_style_str("#0a0f15");
+                ctx.fill_rect(TAG_W, ruler_h, width - TAG_W, analog_h);
+                let px_per_div = analog_h / 8.0;
+                for d in 0..=8 {
+                    let y = ruler_h + d as f64 * px_per_div;
+                    ctx.set_stroke_style_str(if d == 4 { "#2a3340" } else { "#161e29" });
+                    ctx.set_line_width(1.0);
+                    ctx.begin_path();
+                    ctx.move_to(TAG_W, y);
+                    ctx.line_to(width, y);
+                    ctx.stroke();
+                }
+                let n = analog_pins.len().max(1) as f64;
+                for (ai, &pin) in analog_pins.iter().enumerate() {
+                    let meta = CHANNELS[pin];
+                    let data = cap
+                        .analog
+                        .as_ref()
+                        .and_then(|a| a.channels.iter().position(|c| c.pin == pin as u8))
+                        .map(|idx| {
+                            let a = cap.analog.as_ref().unwrap();
+                            (
+                                &a.channels[idx].samples_mv,
+                                a.skew_us.get(idx).copied().unwrap_or(0),
+                            )
+                        });
+                    let default_div = (ai as f64 + 1.0) * (8.0 / n) - 4.0;
+                    let ground =
+                        ruler_h + analog_h * 0.5 + default_div * px_per_div + user_offsets[pin];
+                    let y_ground = ground.clamp(ruler_h + 10.0, ruler_h + analog_h - 10.0);
+
+                    ctx.set_fill_style_str("rgba(12, 16, 21, 0.92)");
+                    ctx.fill_rect(3.0, y_ground - 11.0, TAG_W - 6.0, 22.0);
+                    ctx.set_stroke_style_str(meta.color);
+                    ctx.set_line_width(1.2);
+                    ctx.begin_path();
+                    ctx.move_to(TAG_W - 7.0, y_ground - 5.0);
+                    ctx.line_to(TAG_W - 1.0, y_ground);
+                    ctx.line_to(TAG_W - 7.0, y_ground + 5.0);
+                    ctx.stroke();
+                    ctx.set_fill_style_str(meta.color);
+                    ctx.set_font("10px 'IBM Plex Mono', ui-monospace, monospace");
+                    ctx.set_text_align("left");
+                    let alias = labels.get(pin).map(|s| s.trim()).unwrap_or("");
+                    let title = if alias.is_empty() {
+                        format!("{} AD", meta.label)
+                    } else {
+                        format!("{} {} AD", meta.label, alias)
+                    };
+                    let _ = ctx.fill_text(&title, 5.0, y_ground - 2.0);
+                    ctx.set_fill_style_str("#7d8796");
+                    let _ = ctx.fill_text("drag ↕", 5.0, y_ground + 9.0);
+                    hits.push((pin, y_ground - 12.0, y_ground + 12.0));
+
+                    let Some((samples, skew)) = data else {
+                        continue;
+                    };
+                    if samples.is_empty() {
+                        continue;
+                    }
+                    let t0 = x_to_time(TAG_W);
+                    let t1 = x_to_time(width);
+                    let first_idx = (cap.analog.as_ref().map(|a| a.trigger_index).unwrap_or(0.0)
+                        + t0 / 1_000_000.0 * cap.analog.as_ref().unwrap().sample_rate_hz as f64)
+                        .floor()
+                        .max(0.0) as usize;
+                    let last_idx = (cap.analog.as_ref().map(|a| a.trigger_index).unwrap_or(0.0)
+                        + t1 / 1_000_000.0 * cap.analog.as_ref().unwrap().sample_rate_hz as f64)
+                        .ceil()
+                        .min(samples.len() as f64) as usize;
+                    let a = first_idx.min(samples.len().saturating_sub(1));
+                    let b = last_idx.max(a + 1).min(samples.len());
+                    let mut lo = f32::INFINITY;
+                    let mut hi = f32::NEG_INFINITY;
+                    for &mv in &samples[a..b] {
+                        lo = lo.min(mv);
+                        hi = hi.max(mv);
+                    }
+                    if !lo.is_finite() || !hi.is_finite() {
+                        lo = 0.0;
+                        hi = 3300.0;
+                    }
+                    let vdiv = nice_step(((hi - lo) as f64) / (7.0 / n)).clamp(100.0, 2000.0);
+                    let y = |mv: f32| ground - (mv as f64 / vdiv) * px_per_div;
+                    let zero_y = y(0.0);
+                    if zero_y > ruler_h && zero_y < ruler_h + analog_h {
+                        ctx.set_stroke_style_str("#24303c");
+                        ctx.begin_path();
+                        ctx.move_to(TAG_W, zero_y);
+                        ctx.line_to(width, zero_y);
+                        ctx.stroke();
+                    }
+                    ctx.set_stroke_style_str(meta.color);
+                    ctx.set_line_width(1.6);
+                    ctx.save();
+                    ctx.begin_path();
+                    ctx.rect(TAG_W, ruler_h, width - TAG_W, analog_h);
+                    ctx.clip();
+                    ctx.begin_path();
+                    let a_rate = cap.analog.as_ref().unwrap().sample_rate_hz as f64;
+                    let a_trig = cap.analog.as_ref().unwrap().trigger_index;
+                    let step_px = ((b - a) as f64 / (width - TAG_W)).max(1.0) as usize;
+                    let mut i = a;
+                    let mut started = false;
+                    while i < b {
+                        let t = ((i as f64) - a_trig) / a_rate * 1_000_000.0 + skew as f64;
+                        let x = time_to_x(t);
+                        let yy = y(samples[i]);
+                        if !started {
+                            ctx.move_to(x, yy);
+                            started = true;
+                        } else {
+                            ctx.line_to(x, yy);
+                        }
+                        i += step_px.max(1);
+                    }
+                    if started {
+                        ctx.stroke();
+                    }
+                    ctx.restore();
+                    ctx.set_fill_style_str(meta.color);
+                    ctx.set_font("9.5px 'IBM Plex Mono', ui-monospace, monospace");
+                    ctx.set_text_align("left");
+                    let _ = ctx.fill_text(&format!("{:.0} mV/div", vdiv), 5.0, y_ground + 20.0);
+                }
+            }
+
+            // Digital lanes
+            if !digital_pins.is_empty() {
+                let n = digital_pins.len().max(1) as f64;
+                let row_h = (digital_h / n).max(18.0);
+                for (di, &pin) in digital_pins.iter().enumerate() {
+                    let meta = CHANNELS[pin];
+                    let default_y = digital_top + (di as f64 + 0.5) * row_h;
+                    let y = (default_y + user_offsets[pin]).clamp(digital_top + 10.0, height - 8.0);
+                    let amp = (row_h * 0.24).clamp(3.0, 13.0);
+                    let y_hi = y - amp;
+                    let y_lo = y + amp;
+                    let mode = mode_of(&setup, pin);
+
+                    ctx.set_fill_style_str(if di % 2 == 0 { "#0b0e12" } else { "#0f131a" });
+                    ctx.fill_rect(TAG_W, y - row_h * 0.5, width - TAG_W, row_h);
+                    ctx.set_stroke_style_str("#1b212b");
+                    ctx.begin_path();
+                    ctx.move_to(TAG_W, y + row_h * 0.5 - 0.5);
+                    ctx.line_to(width, y + row_h * 0.5 - 0.5);
+                    ctx.stroke();
+
+                    ctx.set_fill_style_str("rgba(12, 16, 21, 0.92)");
+                    ctx.fill_rect(3.0, y - 11.0, TAG_W - 6.0, 22.0);
+                    ctx.set_fill_style_str(meta.color);
+                    ctx.set_font("10px 'IBM Plex Mono', ui-monospace, monospace");
+                    ctx.set_text_align("left");
+                    let mode_text = mode.label();
+                    let uart = meta.uart.map(|u| format!(" {u}")).unwrap_or_default();
+                    let _ =
+                        ctx.fill_text(&format!("{} {mode_text}{uart}", meta.label), 5.0, y - 2.0);
+                    ctx.set_fill_style_str("#7d8796");
+                    let _ = ctx.fill_text("drag ↕", 5.0, y + 9.0);
+                    hits.push((pin, y - 12.0, y + 12.0));
+
+                    // Step waveform. At low zoom, draw per-pixel min/max.
+                    let px_per_sample = (width - TAG_W) / (v.span_us / 1_000_000.0 * rate);
+                    ctx.save();
+                    ctx.begin_path();
+                    ctx.rect(TAG_W, digital_top, width - TAG_W, digital_h);
+                    ctx.clip();
+                    ctx.set_stroke_style_str(meta.color);
+                    ctx.set_line_width(1.5);
+                    if px_per_sample >= 1.0 {
+                        let i0 = x_to_sample(TAG_W).floor().max(0.0) as usize;
+                        let i1 = x_to_sample(width).ceil().min(total as f64) as usize;
+                        let i1 = i1.max(i0 + 1).min(total);
+                        if i0 < total && i1 > i0 {
+                            ctx.begin_path();
+                            let mut prev = (cap.samples[i0] >> pin) & 1 != 0;
+                            ctx.move_to(time_to_x(sample_time(i0)), if prev { y_hi } else { y_lo });
+                            for i in (i0 + 1)..i1 {
+                                let bit = (cap.samples[i] >> pin) & 1 != 0;
+                                if bit != prev {
+                                    let x = time_to_x(sample_time(i));
+                                    ctx.line_to(x, if prev { y_hi } else { y_lo });
+                                    ctx.line_to(x, if bit { y_hi } else { y_lo });
+                                    prev = bit;
+                                }
+                            }
+                            ctx.line_to(
+                                time_to_x(sample_time(i1 - 1)),
+                                if prev { y_hi } else { y_lo },
+                            );
+                            ctx.stroke();
+                        }
+                    } else {
+                        for x in TAG_W as usize..width as usize {
+                            let t0 = x_to_time(x as f64);
+                            let t1 = x_to_time((x + 1) as f64);
+                            let a = (trig + t0 / 1_000_000.0 * rate).floor().max(0.0) as usize;
+                            let b = (trig + t1 / 1_000_000.0 * rate).ceil().max(0.0) as usize;
+                            let b = b.min(total);
+                            if a >= b {
+                                continue;
+                            }
+                            let mut any_hi = false;
+                            let mut any_lo = false;
+                            for &s in &cap.samples[a..b] {
+                                if (s >> pin) & 1 != 0 {
+                                    any_hi = true;
+                                } else {
+                                    any_lo = true;
+                                }
+                            }
+                            let lx = x as f64;
+                            if any_hi && any_lo {
+                                ctx.begin_path();
+                                ctx.move_to(lx, y_hi);
+                                ctx.line_to(lx, y_lo);
+                                ctx.stroke();
+                            } else {
+                                ctx.set_fill_style_str(meta.color);
+                                ctx.fill_rect(
+                                    lx,
+                                    if any_hi { y_hi } else { y_lo } - 0.75,
+                                    1.0,
+                                    1.5,
+                                );
+                            }
+                        }
+                    }
+
+                    // Decoder bubbles for this pin.
+                    for frame in &frames {
+                        if frame.channel != pin {
+                            continue;
+                        }
+                        let t0 = (frame.start_sample as f64 - trig) / rate * 1_000_000.0;
+                        let t1 = (frame.end_sample as f64 - trig) / rate * 1_000_000.0;
+                        let x0 = time_to_x(t0);
+                        let x1 = time_to_x(t1).max(x0 + 2.0);
+                        if x1 < TAG_W || x0 > width {
+                            continue;
+                        }
+                        let bh = (row_h * 0.34).clamp(9.0, 14.0);
+                        let by = y + amp + 1.0;
+                        let is_sel = sel == Some(frame.id);
+                        ctx.set_fill_style_str(if is_sel {
+                            "rgba(88,166,255,0.5)"
+                        } else {
+                            "rgba(57,197,207,0.26)"
+                        });
+                        ctx.fill_rect(x0.max(TAG_W), by, (x1 - x0).min(width - TAG_W), bh);
+                        if x1 - x0 > 34.0 {
+                            ctx.set_fill_style_str("#c5f7fa");
+                            ctx.set_font("9px 'IBM Plex Mono', ui-monospace, monospace");
+                            let _ = ctx.fill_text(&frame.label, x0.max(TAG_W) + 2.0, by + bh / 2.0);
+                        }
+                    }
+                    ctx.restore();
+                }
+            }
+
+            // Trigger line across the plot
+            let tx = time_to_x(0.0).round() + 0.5;
+            if tx >= TAG_W && tx <= width {
+                ctx.set_stroke_style_str("#f0883e");
+                ctx.set_line_width(1.25);
+                ctx.begin_path();
+                ctx.move_to(tx, ruler_h);
+                ctx.line_to(tx, height);
+                ctx.stroke();
+            }
+
+            // Cursor / hover
+            let active = cursor.or(mouse);
+            if let Some(t) = active {
+                let x = time_to_x(t).round() + 0.5;
+                if x >= TAG_W {
+                    ctx.set_stroke_style_str(if cursor.is_some() {
+                        "#e3b341"
+                    } else {
+                        "#485058"
+                    });
+                    ctx.set_line_width(1.0);
+                    ctx.begin_path();
+                    ctx.move_to(x, ruler_h);
+                    ctx.line_to(x, height);
+                    ctx.stroke();
+                }
+                let s = x_to_sample(x).round().max(0.0) as usize;
+                let bits = cap
+                    .samples
+                    .get(s.min(total.saturating_sub(1)))
+                    .copied()
+                    .unwrap_or(0);
+                let mut txt = format!("t = {}  bits = {:08b}", format_time_us(t), bits);
+                if let Some(a) = cap.analog.as_ref() {
+                    for ch in &a.channels {
+                        let idx = a.trigger_index + t / 1_000_000.0 * a.sample_rate_hz as f64;
+                        if idx >= 0.0 && (idx as usize) < ch.samples_mv.len() {
+                            txt.push_str(&format!(
+                                "  D{}={:.0}mV",
+                                ch.pin, ch.samples_mv[idx as usize]
+                            ));
+                        }
+                    }
+                }
+                ctx.set_fill_style_str("#c9d1d9");
+                ctx.set_font("10px 'IBM Plex Mono', ui-monospace, monospace");
+                ctx.set_text_align("right");
+                let _ = ctx.fill_text(&txt, width - 6.0, ruler_h / 2.0);
+            }
+
+            if let Some(tb) = cap.timebase.as_ref() {
+                let mut badge = format!(
+                    "DIG {} · ADC {} /ch",
+                    format_frequency(tb.digital_rate_hz as f64),
+                    format_frequency(tb.adc_channel_rate_hz as f64)
+                );
+                if tb.flags & BENCH_FLAG_ADC_OVERRUN != 0 {
+                    badge.push_str(" · ADC OVERRUN");
+                } else if tb.flags & BENCH_FLAG_ADC_CLIP != 0 {
+                    badge.push_str(" · ADC CLIP");
+                } else if tb.flags & BENCH_FLAG_SELFTEST != 0 {
+                    badge.push_str(" · SELF-TEST");
+                } else if tb.flags & BENCH_FLAG_GEN_ON != 0 {
+                    badge.push_str(" · OUTPUTS");
+                }
+                ctx.set_fill_style_str("#8b949e");
+                ctx.set_font("10px 'IBM Plex Mono', ui-monospace, monospace");
+                ctx.set_text_align("right");
+                let _ = ctx.fill_text(&badge, width - 6.0, height - 6.0);
+            }
+
+            // Selected frame outline
+            if let Some(id) = sel {
+                if let Some(frame) = frames.iter().find(|f| f.id == id) {
+                    let t0 = (frame.start_sample as f64 - trig) / rate * 1_000_000.0;
+                    let t1 = (frame.end_sample as f64 - trig) / rate * 1_000_000.0;
+                    let x0 = time_to_x(t0);
+                    let x1 = time_to_x(t1).max(x0 + 2.0);
+                    ctx.set_stroke_style_str("#58a6ff");
+                    ctx.stroke_rect(
+                        x0 - 1.0,
+                        digital_top + 2.0,
+                        (x1 - x0) + 2.0,
+                        digital_h - 4.0,
+                    );
+                }
+            }
+        } else {
             ctx.set_fill_style_str("#7d8796");
             ctx.set_font("13px 'IBM Plex Mono', ui-monospace, monospace");
             ctx.set_text_align("center");
             let msg = if capturing.get_untracked() {
                 "Capturing / waiting for trigger…"
             } else {
-                "Connect USB or launch Demo, then Capture (Space)"
+                "Configure channels, connect USB, then Capture"
             };
-            let _ = ctx.fill_text(msg, width / 2.0, height / 2.0);
-            return;
-        };
-
-        if cap.samples.is_empty() {
-            return;
-        }
-        let dig_rate = cap.sample_rate_hz.max(1) as f64;
-        let trig = cap.trigger_index as f64;
-        let sample_time_us = |i: usize| ((i as f64) - trig) / dig_rate * 1_000_000.0;
-        let time_to_sample = |t: f64| trig + t / 1_000_000.0 * dig_rate;
-        let total = cap.samples.len();
-
-        // Analog lanes
-        if let Some(analog) = cap.analog.as_ref() {
-            let ch_colors = ["#58a6ff", "#3fb950"];
-            let lane_height = analog_h / 2.0;
-            for ch in 0..2 {
-                let y0 = ruler_h + ch as f64 * lane_height;
-                let y1 = y0 + lane_height;
-                ctx.set_fill_style_str(if ch == 0 { "#0d1219" } else { "#0a0f15" });
-                ctx.fill_rect(0.0, y0, width, lane_height);
-                ctx.set_stroke_style_str("#1b212b");
-                ctx.begin_path();
-                ctx.move_to(0.0, y1 - 0.5);
-                ctx.line_to(width, y1 - 0.5);
-                ctx.stroke();
-
-                let data = &analog.channels_mv[ch];
-                if data.is_empty() {
-                    continue;
-                }
-                let t_start = x_to_time(0.0);
-                let t_end = x_to_time(width);
-                let idx0 = (analog.trigger_index
-                    + t_start / 1_000_000.0 * analog.sample_rate_hz as f64)
-                    .floor()
-                    .max(0.0) as usize;
-                let idx1 = (analog.trigger_index
-                    + t_end / 1_000_000.0 * analog.sample_rate_hz as f64)
-                    .ceil()
-                    .min(data.len() as f64) as usize;
-                let a = idx0.min(data.len().saturating_sub(1));
-                let b = idx1.max(a + 1).min(data.len());
-                let mut lo = f32::INFINITY;
-                let mut hi = f32::NEG_INFINITY;
-                for &mv in &data[a..b] {
-                    lo = lo.min(mv);
-                    hi = hi.max(mv);
-                }
-                if !lo.is_finite() || !hi.is_finite() {
-                    lo = 0.0;
-                    hi = 3300.0;
-                }
-                if hi - lo < 50.0 {
-                    lo -= 25.0;
-                    hi += 25.0;
-                }
-                let pad = 7.0;
-                let y_from_mv = |mv: f32| {
-                    y1 - pad - (((mv - lo) / (hi - lo)) as f64) * (lane_height - 2.0 * pad)
-                };
-                let zero_y = y_from_mv(0.0);
-                if zero_y > y0 && zero_y < y1 {
-                    ctx.set_stroke_style_str("#2a3340");
-                    ctx.begin_path();
-                    ctx.move_to(0.0, zero_y);
-                    ctx.line_to(width, zero_y);
-                    ctx.stroke();
-                }
-                ctx.set_stroke_style_str(ch_colors[ch]);
-                ctx.set_line_width(1.5);
-                ctx.begin_path();
-                let mut started = false;
-                let step_px = ((b - a) as f64 / width).max(1.0) as usize;
-                let mut i = a;
-                while i < b {
-                    let t = ((i as f64) - analog.trigger_index) / analog.sample_rate_hz as f64
-                        * 1_000_000.0
-                        + analog.skew_us[ch] as f64;
-                    let x = time_to_x(t);
-                    let y = y_from_mv(data[i]);
-                    if !started {
-                        ctx.move_to(x, y);
-                        started = true;
-                    } else {
-                        ctx.line_to(x, y);
-                    }
-                    i += step_px.max(1);
-                }
-                if started {
-                    ctx.stroke();
-                }
-                let label = format!(
-                    "A{} {}  {:.0}–{:.0} mV",
-                    ch,
-                    labels.get(ch).map(|s| s.as_str()).unwrap_or(""),
-                    lo,
-                    hi
-                );
-                ctx.set_fill_style_str("rgba(11, 14, 18, 0.78)");
-                ctx.fill_rect(2.0, y0 + 2.0, 176.0, 15.0);
-                ctx.set_fill_style_str(ch_colors[ch]);
-                ctx.set_font("10.5px 'IBM Plex Mono', ui-monospace, monospace");
-                ctx.set_text_align("left");
-                let _ = ctx.fill_text(&label, 6.0, y0 + 13.0);
-            }
+            let _ = ctx.fill_text(msg, TAG_W + (width - TAG_W) / 2.0, height / 2.0);
         }
 
-        // Digital lanes
-        let px_per_sample = width / (v.span_us / 1_000_000.0 * dig_rate);
-        for ch in 0..8 {
-            let y0 = digital_top + ch as f64 * lane_h;
-            let y1 = y0 + lane_h;
-            ctx.set_fill_style_str(if ch % 2 == 0 { "#0b0e12" } else { "#0f131a" });
-            ctx.fill_rect(0.0, y0, width, lane_h);
-            ctx.set_stroke_style_str("#1b212b");
-            ctx.begin_path();
-            ctx.move_to(0.0, y1 - 0.5);
-            ctx.line_to(width, y1 - 0.5);
-            ctx.stroke();
-
-            let pad = (lane_h * 0.22).clamp(3.0, 8.0);
-            let y_hi = y0 + pad;
-            let y_lo = y1 - pad;
-            ctx.set_stroke_style_str(CHANNELS[ch].color);
-            ctx.set_line_width(1.5);
-
-            if px_per_sample >= 1.0 {
-                let i0 = time_to_sample(v.start_us).floor().max(0.0) as usize;
-                let i1 = time_to_sample(v.start_us + v.span_us)
-                    .ceil()
-                    .min(total as f64) as usize;
-                let i1 = i1.max(i0 + 1).min(total);
-                if i0 < total && i1 > i0 {
-                    ctx.begin_path();
-                    let mut prev = (cap.samples[i0] >> ch) & 1 != 0;
-                    ctx.move_to(
-                        time_to_x(sample_time_us(i0)),
-                        if prev { y_hi } else { y_lo },
-                    );
-                    for i in (i0 + 1)..i1 {
-                        let bit = (cap.samples[i] >> ch) & 1 != 0;
-                        if bit != prev {
-                            let x = time_to_x(sample_time_us(i));
-                            ctx.line_to(x, if prev { y_hi } else { y_lo });
-                            ctx.line_to(x, if bit { y_hi } else { y_lo });
-                            prev = bit;
-                        }
-                    }
-                    ctx.line_to(
-                        time_to_x(sample_time_us(i1 - 1)),
-                        if prev { y_hi } else { y_lo },
-                    );
-                    ctx.stroke();
-                }
-            } else {
-                for x in 0..width as usize {
-                    let t0 = v.start_us + (x as f64 / width) * v.span_us;
-                    let t1 = v.start_us + ((x + 1) as f64 / width) * v.span_us;
-                    let a = time_to_sample(t0).floor().max(0.0) as usize;
-                    let b = time_to_sample(t1).ceil().max(0.0) as usize;
-                    let b = b.min(total);
-                    if a >= b {
-                        continue;
-                    }
-                    let mut any_hi = false;
-                    let mut any_lo = false;
-                    for &s in &cap.samples[a..b] {
-                        if (s >> ch) & 1 != 0 {
-                            any_hi = true;
-                        } else {
-                            any_lo = true;
-                        }
-                    }
-                    if any_hi && any_lo {
-                        ctx.set_stroke_style_str(CHANNELS[ch].color);
-                        ctx.begin_path();
-                        ctx.move_to(x as f64 + 0.5, y_hi);
-                        ctx.line_to(x as f64 + 0.5, y_lo);
-                        ctx.stroke();
-                    } else {
-                        ctx.set_fill_style_str(CHANNELS[ch].color);
-                        ctx.fill_rect(x as f64, if any_hi { y_hi } else { y_lo } - 0.75, 1.0, 1.5);
-                    }
-                }
-            }
-
-            let label = format!(
-                "{} {}",
-                CHANNELS[ch].label,
-                labels.get(ch).map(|s| s.as_str()).unwrap_or("")
-            );
-            ctx.set_fill_style_str("rgba(11, 14, 18, 0.72)");
-            ctx.fill_rect(2.0, y0 + 1.0, 92.0, 13.0);
-            ctx.set_fill_style_str("#7d8796");
-            ctx.set_font("10px 'IBM Plex Mono', ui-monospace, monospace");
-            ctx.set_text_align("left");
-            let _ = ctx.fill_text(&label, 4.0, y0 + 10.0);
-        }
-
-        // Decoder bubbles on top of digital lanes
-        for frame in &frames {
-            let t0 = (frame.start_sample as f64 - trig) / dig_rate * 1_000_000.0;
-            let t1 = (frame.end_sample as f64 - trig) / dig_rate * 1_000_000.0;
-            let x0 = time_to_x(t0);
-            let x1 = time_to_x(t1).max(x0 + 2.0);
-            if x1 < 0.0 || x0 > width {
-                continue;
-            }
-            let ch = frame.channel.min(7);
-            let y0 = digital_top + ch as f64 * lane_h;
-            let bh = (lane_h * 0.38).clamp(10.0, 15.0);
-            let by = y0 + lane_h - bh - 2.0;
-            let is_sel = sel == Some(frame.id);
-            ctx.set_fill_style_str(if is_sel {
-                "rgba(88,166,255,0.45)"
-            } else {
-                "rgba(57,197,207,0.24)"
-            });
-            ctx.fill_rect(x0.min(width), by, (x1 - x0).min(width), bh);
-            if x1 - x0 > 34.0 {
-                ctx.set_fill_style_str("#c5f7fa");
-                ctx.set_font("9.5px 'IBM Plex Mono', ui-monospace, monospace");
-                ctx.set_text_align("left");
-                let _ = ctx.fill_text(&frame.label, x0 + 2.0, by + bh / 2.0);
-            }
-        }
-
-        // Cursor / mouse readout
-        let active = cursor.or(mouse);
-        if let Some(t) = active {
-            let x = time_to_x(t).round() + 0.5;
-            ctx.set_stroke_style_str(if cursor.is_some() {
-                "#e3b341"
-            } else {
-                "#485058"
-            });
-            ctx.set_line_width(1.0);
-            ctx.begin_path();
-            ctx.move_to(x, ruler_h);
-            ctx.line_to(x, height);
-            ctx.stroke();
-            if let Some(cap) = cap_opt.as_ref() {
-                let s = time_to_sample(t).round().max(0.0) as usize;
-                let bits = cap
-                    .samples
-                    .get(s.min(cap.samples.len().saturating_sub(1)))
-                    .copied()
-                    .unwrap_or(0);
-                let mut txt = format!("t = {}  D7..D0 = {:08b}", format_time_us(t), bits);
-                if let Some(a) = cap.analog.as_ref() {
-                    let idx = (a.trigger_index + t / 1_000_000.0 * a.sample_rate_hz as f64).round();
-                    if idx >= 0.0 && (idx as usize) < a.channels_mv[0].len() {
-                        let i = idx as usize;
-                        txt.push_str(&format!(
-                            "  A0={:.0} mV A1={:.0} mV",
-                            a.channels_mv[0][i],
-                            a.channels_mv[1].get(i).copied().unwrap_or(0.0)
-                        ));
-                    }
-                }
-                ctx.set_fill_style_str("#c9d1d9");
-                ctx.set_font("10.5px 'IBM Plex Mono', ui-monospace, monospace");
-                ctx.set_text_align("right");
-                let _ = ctx.fill_text(&txt, width - 6.0, ruler_h / 2.0);
-            }
-        }
-
-        // Timing badge
-        if let Some(tb) = cap.timebase.as_ref() {
-            ctx.set_fill_style_str("#8b949e");
-            ctx.set_font("10px 'IBM Plex Mono', ui-monospace, monospace");
-            ctx.set_text_align("right");
-            let mut badge = format!(
-                "DIG {} · ADC {} · TRIG ±{:.2} µs",
-                format_frequency(tb.digital_rate_hz as f64),
-                format_frequency(tb.adc_channel_rate_hz as f64),
-                0.5e6 / tb.digital_rate_hz.max(1) as f32
-            );
-            if tb.flags & BENCH_FLAG_ADC_OVERRUN != 0 {
-                badge.push_str(" · ADC OVERRUN");
-            } else if tb.flags & BENCH_FLAG_ADC_CLIP != 0 {
-                badge.push_str(" · ADC CLIP");
-            } else if tb.flags & BENCH_FLAG_SELFTEST != 0 {
-                badge.push_str(" · SELF-TEST");
-            } else if tb.flags & BENCH_FLAG_GEN_ON != 0 {
-                badge.push_str(" · GEN");
-            }
-            let _ = ctx.fill_text(&badge, width - 6.0, height - 6.0);
-        }
-
-        // selected frame hover outline
-        if let Some(id) = sel {
-            if let Some(frame) = frames.iter().find(|f| f.id == id) {
-                ctx.set_stroke_style_str("#58a6ff");
-                ctx.set_line_width(1.0);
-                let t0 = (frame.start_sample as f64 - trig) / dig_rate * 1_000_000.0;
-                let t1 = (frame.end_sample as f64 - trig) / dig_rate * 1_000_000.0;
-                let x0 = time_to_x(t0);
-                let x1 = time_to_x(t1).max(x0 + 2.0);
-                let ch = frame.channel.min(7);
-                let y0 = digital_top + ch as f64 * lane_h;
-                ctx.stroke_rect(x0 - 1.0, y0 + 1.0, (x1 - x0) + 2.0, lane_h - 2.0);
-            }
-        }
+        tag_hits.set_value(hits);
     };
 
-    // Draw whenever data/view changes
     Effect::new(move |_| {
         let _ = capture.get();
         let _ = view.get();
@@ -560,16 +635,32 @@ pub fn BenchCanvas(
         let _ = decoded_frames.get();
         let _ = channel_labels.get();
         let _ = selected_frame_id.get();
+        let _ = channel_setup.get();
+        let _ = offsets.get();
         draw();
     });
 
     let canvas_ref2 = canvas_ref;
     let on_pointer_down = move |ev: web_sys::PointerEvent| {
-        let _ = canvas_ref2.get_untracked().map(|c| {
-            c.set_pointer_capture(ev.pointer_id()).ok();
-        });
-        let x = ev.offset_x() as f64;
-        let y = ev.offset_y() as f64;
+        let Some(canvas) = canvas_ref2.get_untracked() else {
+            return;
+        };
+        let rect = canvas.get_bounding_client_rect();
+        let x = ev.client_x() as f64 - rect.left();
+        let y = ev.client_y() as f64 - rect.top();
+        if x < TAG_W {
+            if let Some((pin, y0, y1)) = tag_hits
+                .get_value()
+                .into_iter()
+                .find(|(_, y0, y1)| y >= *y0 && y <= *y1)
+            {
+                let _ = (y0, y1);
+                let _ = canvas.set_pointer_capture(ev.pointer_id());
+                channel_drag.set_value(Some((pin, y, offsets.get_untracked()[pin])));
+                return;
+            }
+        }
+        let _ = canvas.set_pointer_capture(ev.pointer_id());
         pointers.update_value(|m| {
             m.insert(ev.pointer_id(), (x, y));
         });
@@ -589,14 +680,26 @@ pub fn BenchCanvas(
     };
 
     let on_pointer_move = move |ev: web_sys::PointerEvent| {
-        let x = ev.offset_x() as f64;
-        let y = ev.offset_y() as f64;
-        let width = canvas_ref
+        let rect = canvas_ref
             .get_untracked()
-            .map(|c| c.get_bounding_client_rect().width())
-            .unwrap_or(640.0);
+            .map(|c| c.get_bounding_client_rect());
+        let (x, y, width) = match rect {
+            Some(r) => (
+                ev.client_x() as f64 - r.left(),
+                ev.client_y() as f64 - r.top(),
+                r.width(),
+            ),
+            None => return,
+        };
         let v = view.get_untracked();
-        mouse_us.set(Some(v.start_us + (x / width.max(1.0)) * v.span_us));
+        mouse_us.set(Some(
+            v.start_us + ((x - TAG_W) / (width - TAG_W).max(1.0)) * v.span_us,
+        ));
+        if let Some((pin, y0, start)) = channel_drag.get_value() {
+            let next = start + (y - y0);
+            offsets.update(|o| o[pin] = next.clamp(-height_guard(), height_guard()));
+            return;
+        }
         if !pointers.get_value().contains_key(&ev.pointer_id()) {
             return;
         }
@@ -620,7 +723,7 @@ pub fn BenchCanvas(
             }
         } else if let Some((x0, _, s0)) = drag_start.get_value() {
             let dx = x - x0;
-            let delta_us = -(dx / width.max(1.0)) * v.span_us;
+            let delta_us = -(dx / (width - TAG_W).max(1.0)) * v.span_us;
             view.set(View {
                 start_us: s0 + delta_us,
                 span_us: v.span_us,
@@ -629,6 +732,7 @@ pub fn BenchCanvas(
     };
 
     let on_pointer_up = move |ev: web_sys::PointerEvent| {
+        channel_drag.set_value(None);
         pointers.update_value(|m| {
             m.remove(&ev.pointer_id());
         });
@@ -640,13 +744,16 @@ pub fn BenchCanvas(
 
     let on_wheel = move |ev: web_sys::WheelEvent| {
         ev.prevent_default();
-        let width = canvas_ref
+        let Some(rect) = canvas_ref
             .get_untracked()
-            .map(|c| c.get_bounding_client_rect().width())
-            .unwrap_or(640.0);
-        let x = ev.offset_x() as f64;
+            .map(|c| c.get_bounding_client_rect())
+        else {
+            return;
+        };
+        let width = rect.width();
+        let x = ev.client_x() as f64 - rect.left();
         let v = view.get_untracked();
-        let anchor = v.start_us + (x / width.max(1.0)) * v.span_us;
+        let anchor = v.start_us + ((x - TAG_W) / (width - TAG_W).max(1.0)) * v.span_us;
         let factor = if ev.delta_y() > 0.0 { 1.18 } else { 1.0 / 1.18 };
         let new_span = (v.span_us * factor).clamp(10.0, 60_000_000.0);
         let frac = (anchor - v.start_us) / v.span_us;
@@ -657,14 +764,20 @@ pub fn BenchCanvas(
     };
 
     let on_click = move |ev: web_sys::MouseEvent| {
-        let width = canvas_ref
+        let Some(rect) = canvas_ref
             .get_untracked()
-            .map(|c| c.get_bounding_client_rect().width())
-            .unwrap_or(640.0);
+            .map(|c| c.get_bounding_client_rect())
+        else {
+            return;
+        };
+        let width = rect.width();
+        let x = ev.client_x() as f64 - rect.left();
+        if x < TAG_W {
+            return;
+        }
         let v = view.get_untracked();
-        let t = v.start_us + (ev.offset_x() as f64 / width.max(1.0)) * v.span_us;
+        let t = v.start_us + ((x - TAG_W) / (width - TAG_W).max(1.0)) * v.span_us;
         cursor_us.set(Some(t));
-        // Select a decoder frame if the click is on its bubble.
         if let Some(cap) = capture.get_untracked() {
             let rate = cap.sample_rate_hz.max(1) as f64;
             let s = (cap.trigger_index as f64 + t / 1_000_000.0 * rate).round() as usize;
@@ -679,7 +792,6 @@ pub fn BenchCanvas(
     };
 
     let on_dblclick = move |_| fit();
-
     view! {
         <canvas
             node_ref=canvas_ref
@@ -693,4 +805,8 @@ pub fn BenchCanvas(
             on:dblclick=on_dblclick
         />
     }
+}
+
+fn height_guard() -> f64 {
+    400.0
 }

@@ -1,10 +1,17 @@
 # HotWire Bench — Mixed-Signal Scope, Logic Analyzer & Generator
 
 **One browser instrument for analog, digital, protocol and stimulus work.**  
-HotWire Bench V0.1 combines a 2-channel calibrated ADC scope, an 8-channel logic
-analyzer, UART/SPI/I²C decoders and a hardware LEDC generator in a single
+HotWire Bench V0.2 combines a calibrated ADC scope, an 8-channel logic
+analyzer, UART/SPI/I²C decoders and per-pin digital outputs in a single
 oscilloscope-style timebase. It runs on a **Seeed Studio XIAO ESP32-S3** over
 Web Serial (desktop) or WebUSB (Android).
+
+Each of the eight pins `D0`–`D7` can be **Off**, **AD** (D0–D3 only),
+**DI** (digital input), or **DO** (digital output). The eight channels are
+rendered as draggable scope-style tracks: analog channels overlay in the scope
+plot, digital channels use compact lanes beneath it. `D6` / `D7` are labelled
+and reserved for the future UART terminal (`TX` / `RX`) but remain selectable
+as normal channels.
 
 > This is the first integrated Bench release. The dedicated Logic / Scope /
 > SDR / Serial / Gen apps remain available while the one-program workflow is
@@ -12,33 +19,37 @@ Web Serial (desktop) or WebUSB (Android).
 
 ![HotWire Bench mixed-signal capture](docs/bench.jpg)
 
-## Features (V0.1)
+## Features (V0.2)
 
+- **Max 8 configurable channels:** each pin selects `Off / AD / DI / DO`.
+  AD is available on `D0`–`D3`; DI and DO on all eight pins.
 - **Shared timebase:** every stream carries device-side `t0`, actual sample
   rate, trigger timestamp, trigger uncertainty, ADC channel skew and gap flags.
   Host arrival time is never used as signal time.
-- **2 analog channels:** `D0` / `D1`, 12-bit ADC, 83.3 kSPS total (≈41.7 kSPS
-  per channel), eFuse curve-fit calibration to mV.
-- **8 digital channels:** `D0`–`D7`, 1 MSPS default, 32 k samples (32.8 ms),
+- **Analog scope:** up to 4 AD channels, 12-bit ADC, 83.3 kSPS total
+  (per-channel rate = total / active AD channels), eFuse calibration to mV.
+- **Digital capture:** 1 MSPS default, 32 k samples (32.8 ms),
   rising/falling/any-edge trigger and 0–75 % pre-trigger.
-- **Generator:** LEDC square/PWM on `D6`, 1 kHz / 10 kHz / 100 kHz,
-  25/50/75 % duty. The output is timestamped and appears on the D6 lane.
+- **Per-pin digital output:** every DO pin can be Low, High, 1 kHz, 10 kHz or
+  100 kHz square. Output readback is captured in the digital stream.
+- **Scope-style channel movement:** drag each channel tag vertically; analog
+  channels share an auto-scaled scope plot, digital channels use compact lanes.
 - **Decoders:** UART, SPI and I²C from the shared logic decoder core. UART is
   preconfigured for `D7` at 115200 baud; the demo mirrors its UART burst to D7.
-- **Mixed-signal canvas:** auto-scaled analog lanes, digital step lanes,
-  trigger marker, cursor readout, time ruler, decoder bubbles and touch
-  pinch/pan. All lanes use the same time axis even with different sample rates.
+- **UART-terminal aware pinout:** `D6` is marked `UART TX`, `D7` is marked
+  `UART RX`, and both remain part of the eight-channel list.
 - **No-wiring self-test:** D0=1 kHz, D1=2 kHz, D6=10 kHz and D7=UART `0x55`.
 - **Demo + hardware capture:** an offline simulator, plus **LOAD HW CAPTURE**
-  for a raw `0xB2` frame written by the test script.
+  for a raw `0xB2` v2 frame written by the test script.
 
 ## Hardware
 
 | Function | Pins | Notes |
 |---|---|---|
-| Analog A0/A1 | `D0` / `D1` (GPIO1/2) | ADC1_CH0/1, 0–3.3 V only |
-| Digital D0–D7 | GPIO1–6, 43, 44 | 1 MSPS default, up to 20 MSPS in the inherited LA engine |
-| Generator | `D6` (GPIO43) | LEDC square/PWM; disable before using D6 as an external input |
+| AD inputs | `D0`–`D3` (GPIO1–4) | ADC1_CH0–3, 0–3.3 V only |
+| Digital input | `D0`–`D7` | 1 MSPS default, 32 k samples |
+| Digital output | `D0`–`D7` | Low / High / 1 kHz / 10 kHz / 100 kHz square |
+| UART terminal (future) | `D6` TX · `D7` RX | Marked in the channel list; still usable as normal channels |
 | UART self-test | `D7` (GPIO44) | UART1 TX, 115200 8N1, byte `0x55` every 1 ms |
 
 > **Electrical limits:** 3.3 V CMOS only. Never apply negative voltages or more
@@ -77,11 +88,20 @@ python -m venv .venv
 .venv\Scripts\python scripts\bench_test.py --port COM13 --repeats 10
 ```
 
-It validates the `0xB2` frame, 1 MSPS digital rate, ADC rate, trigger index,
+It validates the `0xB2` v2 frame, 1 MSPS digital rate, ADC rate, trigger index,
 10 kHz on D6, 1 kHz on A0 and UART `0x55` on D7, then writes
 `public/last_capture.bin`. Open the app, click **LOAD HW CAPTURE**, and the same
 hardware frame is rendered in the browser. This also works when the browser
 cannot open a native Web Serial port picker.
+
+Channel-role combinations:
+
+```powershell
+.venv\Scripts\python scripts\bench_modes_test.py --port COM13
+```
+
+This checks all-DI, four-AD + four-DI and per-pin DO output/readback, then
+restores the default `D0/D1 = AD`, `D2–D7 = DI` layout.
 
 ### Restore the Logic Analyzer firmware
 
@@ -109,37 +129,41 @@ The canvas converts every stream to time before drawing. It never draws analog
 and digital by sample index. See [`docs/timing.md`](docs/timing.md) for the
 metadata layout, uncertainty and limitations.
 
-### Known V0.1 limits
+### Known V0.2 limits
 
-- ADC channels are multiplexed: **skew ≈ 12 µs** at 83.3 kSPS total. This is
-  reported per channel; it is not a simultaneous-sampling ADC.
+- ADC channels are multiplexed: **slot skew ≈ 1 / total ADC rate** (≈12 µs at
+  83.3 kSPS total). With four AD channels, first-to-last skew is ≈36 µs. This
+  is reported per channel; it is not a simultaneous-sampling ADC.
 - Analog trigger is not implemented yet; trigger is digital-edge only.
-- `D0`/`D1` are primarily analog in this build. Their digital lanes may stay
-  flat while the ADC owns those pins.
-- Generator is square/PWM only (no DDS sine).
+- A pin in `AD` mode is owned by the ADC, so its digital lane is not shown.
+  Use `DI`/`DO` when the digital readback is required.
+- Outputs are square/PWM only (no DDS sine).
 - 20 MSPS digital + analog simultaneously is out of scope; 1 MSPS is the
   tested mixed-signal default.
+- UART terminal is not implemented yet; `D6`/`D7` are labelled and reserved
+  but currently behave as normal channels.
 - SDR is not yet a source. The frame model leaves room for an RF envelope
   stream and timestamped I/Q snapshots in a later release.
-- XIAO ESP32-C6 is not built in V0.1.
+- XIAO ESP32-C6 is not built in V0.2.
 
 ## Architecture
 
 ```text
 ESP32-S3 firmware
-  ├─ analog ADC DMA ring (D0/D1, 83.3 kSPS total)
+  ├─ configurable ADC DMA ring (D0–D3, 83.3 kSPS total)
   ├─ digital capture engine (1 MSPS, 32k, edge trigger)
-  ├─ LEDC generator + self-test
-  └─ 0xB2 frame: t0/rates/trigger + digital bytes + 2×u16 mV
+  ├─ per-pin DO generator + self-test
+  └─ 0xB2 v2 frame: t0/rates/trigger + mode/analog masks +
+     8 digital bits + N×u16 mV
 
 Rust/WASM host
   ├─ hotwire-core transport/handshake (ToolId::Bench)
   ├─ 0xB2 codec + device timebase
   ├─ shared UART/SPI/I²C decoders
-  └─ BenchCanvas: analog + digital + decoder lanes on one time axis
+  └─ BenchCanvas: draggable analog/digital tracks on one time axis
 ```
 
-The app is a purpose-built fork of the Logic Analyzer shell for V0.1. Shared
+The app is a purpose-built fork of the Logic Analyzer shell for V0.2. Shared
 timebase and decoder code will move back into `hotwire-core` as the Bench
 interface stabilises.
 

@@ -459,7 +459,7 @@ checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
 
 [[package]]
 name = "hotwire-bench"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "console_error_panic_hook",
  "hotwire-core",
@@ -474,8 +474,8 @@ dependencies = [
 
 [[package]]
 name = "hotwire-core"
-version = "0.7.0"
-source = "git+https://github.com/hotwire-lab/hotwire-core?tag=v0.7.0#a307396928e53323528441cefe988778d30e3dc6"
+version = "0.7.1"
+source = "git+https://github.com/hotwire-lab/hotwire-core?tag=v0.7.1#5f5feb0a5d37b8f5b5942c0a24918f0fd109461b"
 dependencies = [
  "js-sys",
  "leptos",
