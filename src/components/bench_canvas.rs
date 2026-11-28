@@ -282,7 +282,6 @@ pub fn BenchCanvas(
                     let ai = active_pins.iter().position(|&p| p == pin).unwrap_or(0);
                     let meta = CHANNELS[pin];
                     let is_sel = selected_pin == Some(pin);
-                    ctx.set_global_alpha(if is_sel { 1.0 } else { 0.42 });
                     let data = cap
                         .analog
                         .as_ref()
@@ -301,9 +300,13 @@ pub fn BenchCanvas(
                     if is_sel {
                         ctx.set_fill_style_str("rgba(45, 212, 191, 0.18)");
                         ctx.fill_rect(2.0, y_ground - 12.0, TAG_W - 5.0, 24.0);
+                        ctx.set_shadow_color("#2dd4bf");
+                        ctx.set_shadow_blur(6.0);
                         ctx.set_stroke_style_str("#2dd4bf");
                         ctx.set_line_width(1.0);
                         ctx.stroke_rect(2.5, y_ground - 11.5, TAG_W - 6.0, 23.0);
+                        ctx.set_shadow_blur(0.0);
+                        ctx.set_shadow_color("rgba(0,0,0,0)");
                     } else {
                         ctx.set_fill_style_str("rgba(12, 16, 21, 0.92)");
                         ctx.fill_rect(3.0, y_ground - 11.0, TAG_W - 6.0, 22.0);
@@ -330,11 +333,9 @@ pub fn BenchCanvas(
                     hits.push((pin, y_ground - 12.0, y_ground + 12.0));
 
                     let Some((samples, skew)) = data else {
-                        ctx.set_global_alpha(1.0);
                         continue;
                     };
                     if samples.is_empty() {
-                        ctx.set_global_alpha(1.0);
                         continue;
                     }
                     let t0 = x_to_time(TAG_W);
@@ -376,6 +377,10 @@ pub fn BenchCanvas(
                     ctx.begin_path();
                     ctx.rect(TAG_W, plot_top, width - TAG_W, plot_h);
                     ctx.clip();
+                    if is_sel {
+                        ctx.set_shadow_color(meta.color);
+                        ctx.set_shadow_blur(9.0);
+                    }
                     ctx.begin_path();
                     let a_rate = cap.analog.as_ref().unwrap().sample_rate_hz as f64;
                     let a_trig = cap.analog.as_ref().unwrap().trigger_index;
@@ -402,7 +407,6 @@ pub fn BenchCanvas(
                     ctx.set_font("9.5px 'IBM Plex Mono', ui-monospace, monospace");
                     ctx.set_text_align("left");
                     let _ = ctx.fill_text(&format!("{:.0} mV/div", vdiv), 5.0, y_ground + 20.0);
-                    ctx.set_global_alpha(1.0);
                 }
             }
 
@@ -412,7 +416,6 @@ pub fn BenchCanvas(
                     let di = active_pins.iter().position(|&p| p == pin).unwrap_or(0);
                     let meta = CHANNELS[pin];
                     let is_sel = selected_pin == Some(pin);
-                    ctx.set_global_alpha(if is_sel { 1.0 } else { 0.42 });
                     let default_y = plot_top + (di as f64 + 0.5) * band_h;
                     let y = (default_y + user_offsets[pin]).clamp(plot_top + 10.0, height - 8.0);
                     let amp = (band_h * 0.18).clamp(3.0, 12.0);
@@ -423,9 +426,13 @@ pub fn BenchCanvas(
                     if is_sel {
                         ctx.set_fill_style_str("rgba(45, 212, 191, 0.18)");
                         ctx.fill_rect(2.0, y - 12.0, TAG_W - 5.0, 24.0);
+                        ctx.set_shadow_color("#2dd4bf");
+                        ctx.set_shadow_blur(6.0);
                         ctx.set_stroke_style_str("#2dd4bf");
                         ctx.set_line_width(1.0);
                         ctx.stroke_rect(2.5, y - 11.5, TAG_W - 6.0, 23.0);
+                        ctx.set_shadow_blur(0.0);
+                        ctx.set_shadow_color("rgba(0,0,0,0)");
                     } else {
                         ctx.set_fill_style_str("rgba(12, 16, 21, 0.92)");
                         ctx.fill_rect(3.0, y - 11.0, TAG_W - 6.0, 22.0);
@@ -470,9 +477,20 @@ pub fn BenchCanvas(
                                 time_to_x(sample_time(i1 - 1)),
                                 if prev { y_hi } else { y_lo },
                             );
+                            if is_sel {
+                                ctx.set_shadow_color(meta.color);
+                                ctx.set_shadow_blur(8.0);
+                            }
                             ctx.stroke();
+                            if is_sel {
+                                ctx.set_shadow_blur(0.0);
+                                ctx.set_shadow_color("rgba(0,0,0,0)");
+                            }
                         }
                     } else {
+                        // Build one path for all pixel columns so the selected
+                        // trace can be stroked once with a single shadow glow.
+                        let mut columns: Vec<(f64, f64, f64)> = Vec::new();
                         for x in TAG_W as usize..width as usize {
                             let t0 = x_to_time(x as f64);
                             let t1 = x_to_time((x + 1) as f64);
@@ -492,20 +510,27 @@ pub fn BenchCanvas(
                                 }
                             }
                             let lx = x as f64;
-                            if any_hi && any_lo {
-                                ctx.begin_path();
-                                ctx.move_to(lx, y_hi);
-                                ctx.line_to(lx, y_lo);
-                                ctx.stroke();
+                            let (top, bottom) = if any_hi && any_lo {
+                                (y_hi, y_lo)
                             } else {
-                                ctx.set_fill_style_str(meta.color);
-                                ctx.fill_rect(
-                                    lx,
-                                    if any_hi { y_hi } else { y_lo } - 0.75,
-                                    1.0,
-                                    1.5,
-                                );
-                            }
+                                let yv = if any_hi { y_hi } else { y_lo };
+                                (yv - 0.75, yv + 0.75)
+                            };
+                            columns.push((lx, top, bottom));
+                        }
+                        ctx.begin_path();
+                        for &(lx, top, bottom) in &columns {
+                            ctx.move_to(lx, top);
+                            ctx.line_to(lx, bottom);
+                        }
+                        if is_sel {
+                            ctx.set_shadow_color(meta.color);
+                            ctx.set_shadow_blur(8.0);
+                        }
+                        ctx.stroke();
+                        if is_sel {
+                            ctx.set_shadow_blur(0.0);
+                            ctx.set_shadow_color("rgba(0,0,0,0)");
                         }
                     }
 
@@ -537,7 +562,6 @@ pub fn BenchCanvas(
                         }
                     }
                     ctx.restore();
-                    ctx.set_global_alpha(1.0);
                 }
             }
 

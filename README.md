@@ -35,8 +35,9 @@ backgrounds, so they can be placed on top of each other or over analog traces.
 - **Scope-style channel movement:** all channels share one graticule. Drag any
   channel tag vertically to move it; digital traces have no lane background and
   can be overlapped freely with analog traces and each other.
-- **Channel selection:** click a channel tag to bring that trace forward. The
-  selected trace is drawn brighter/thicker; unselected traces are dimmed.
+- **Channel selection:** click a channel tag to highlight that trace. The
+  selected trace is drawn thicker with a soft glow and its tag gets a glowing
+  outline; the other traces keep their normal brightness.
 - **Bottom inspector:** shows the selected pin, mode (`AD/DI/DO`), DO output,
   ADC channel and auto V/div hint. Drag the tag to move the channel.
 - **Decoders:** UART, SPI and I²C from the shared logic decoder core. UART is
