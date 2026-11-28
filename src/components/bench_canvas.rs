@@ -202,10 +202,20 @@ pub fn BenchCanvas(
         ctx.stroke();
 
         let ruler_h = 28.0;
-        let analog_pins: Vec<usize> = (0..8)
+        let plot_top = ruler_h;
+        let plot_h = (height - ruler_h).max(80.0);
+        let px_per_div = plot_h / 8.0;
+        let active_pins: Vec<usize> = (0..8)
+            .filter(|&p| mode_of(&setup, p).is_visible())
+            .collect();
+        let analog_pins: Vec<usize> = active_pins
+            .iter()
+            .copied()
             .filter(|&p| mode_of(&setup, p) == ChannelMode::Analog)
             .collect();
-        let digital_pins: Vec<usize> = (0..8)
+        let digital_pins: Vec<usize> = active_pins
+            .iter()
+            .copied()
             .filter(|&p| {
                 matches!(
                     mode_of(&setup, p),
@@ -213,15 +223,7 @@ pub fn BenchCanvas(
                 )
             })
             .collect();
-        let analog_h = if analog_pins.is_empty() {
-            0.0
-        } else if digital_pins.is_empty() {
-            height - ruler_h
-        } else {
-            ((height - ruler_h) * 0.54).clamp(140.0, height - ruler_h - 80.0)
-        };
-        let digital_top = ruler_h + analog_h;
-        let digital_h = height - digital_top;
+        let band_h = plot_h / active_pins.len().max(1) as f64;
 
         // Ruler + shared vertical grid
         ctx.set_fill_style_str("#11151b");
@@ -253,6 +255,17 @@ pub fn BenchCanvas(
             let _ = ctx.fill_text(&format_time_us(t), x + 4.0, ruler_h / 2.0);
         }
 
+        // Scope graticule: 8 horizontal divisions across the whole plot.
+        for d in 0..=8 {
+            let y = plot_top + d as f64 * px_per_div;
+            ctx.set_stroke_style_str(if d == 4 { "#2a3340" } else { "#161e29" });
+            ctx.set_line_width(1.0);
+            ctx.begin_path();
+            ctx.move_to(TAG_W, y);
+            ctx.line_to(width, y);
+            ctx.stroke();
+        }
+
         let mut hits = Vec::new();
         if let Some(cap) = cap_opt.as_ref() {
             let rate = cap.sample_rate_hz.max(1) as f64;
@@ -261,22 +274,10 @@ pub fn BenchCanvas(
             let sample_time = |i: usize| ((i as f64) - trig) / rate * 1_000_000.0;
             let x_to_sample = |x: f64| trig + x_to_time(x) / 1_000_000.0 * rate;
 
-            // Analog area: one shared plot, one draggable ground per channel.
-            if analog_h > 0.0 {
-                ctx.set_fill_style_str("#0a0f15");
-                ctx.fill_rect(TAG_W, ruler_h, width - TAG_W, analog_h);
-                let px_per_div = analog_h / 8.0;
-                for d in 0..=8 {
-                    let y = ruler_h + d as f64 * px_per_div;
-                    ctx.set_stroke_style_str(if d == 4 { "#2a3340" } else { "#161e29" });
-                    ctx.set_line_width(1.0);
-                    ctx.begin_path();
-                    ctx.move_to(TAG_W, y);
-                    ctx.line_to(width, y);
-                    ctx.stroke();
-                }
-                let n = analog_pins.len().max(1) as f64;
-                for (ai, &pin) in analog_pins.iter().enumerate() {
+            // Analog channels share the full scope plot with the digital lanes.
+            if !analog_pins.is_empty() {
+                for &pin in &analog_pins {
+                    let ai = active_pins.iter().position(|&p| p == pin).unwrap_or(0);
                     let meta = CHANNELS[pin];
                     let data = cap
                         .analog
@@ -289,10 +290,9 @@ pub fn BenchCanvas(
                                 a.skew_us.get(idx).copied().unwrap_or(0),
                             )
                         });
-                    let default_div = (ai as f64 + 1.0) * (8.0 / n) - 4.0;
-                    let ground =
-                        ruler_h + analog_h * 0.5 + default_div * px_per_div + user_offsets[pin];
-                    let y_ground = ground.clamp(ruler_h + 10.0, ruler_h + analog_h - 10.0);
+                    let default_y = plot_top + (ai as f64 + 0.5) * band_h + band_h * 0.25;
+                    let ground = default_y + user_offsets[pin];
+                    let y_ground = ground.clamp(plot_top + 11.0, height - 11.0);
 
                     ctx.set_fill_style_str("rgba(12, 16, 21, 0.92)");
                     ctx.fill_rect(3.0, y_ground - 11.0, TAG_W - 6.0, 22.0);
@@ -345,10 +345,11 @@ pub fn BenchCanvas(
                         lo = 0.0;
                         hi = 3300.0;
                     }
-                    let vdiv = nice_step(((hi - lo) as f64) / (7.0 / n)).clamp(100.0, 2000.0);
+                    let target_div = (band_h * 0.55 / px_per_div).max(0.5);
+                    let vdiv = nice_step(((hi - lo) as f64) / target_div).clamp(100.0, 5000.0);
                     let y = |mv: f32| ground - (mv as f64 / vdiv) * px_per_div;
                     let zero_y = y(0.0);
-                    if zero_y > ruler_h && zero_y < ruler_h + analog_h {
+                    if zero_y > plot_top && zero_y < height {
                         ctx.set_stroke_style_str("#24303c");
                         ctx.begin_path();
                         ctx.move_to(TAG_W, zero_y);
@@ -359,7 +360,7 @@ pub fn BenchCanvas(
                     ctx.set_line_width(1.6);
                     ctx.save();
                     ctx.begin_path();
-                    ctx.rect(TAG_W, ruler_h, width - TAG_W, analog_h);
+                    ctx.rect(TAG_W, plot_top, width - TAG_W, plot_h);
                     ctx.clip();
                     ctx.begin_path();
                     let a_rate = cap.analog.as_ref().unwrap().sample_rate_hz as f64;
@@ -390,26 +391,17 @@ pub fn BenchCanvas(
                 }
             }
 
-            // Digital lanes
+            // Digital channels overlay the same plot; no row backgrounds.
             if !digital_pins.is_empty() {
-                let n = digital_pins.len().max(1) as f64;
-                let row_h = (digital_h / n).max(18.0);
-                for (di, &pin) in digital_pins.iter().enumerate() {
+                for &pin in &digital_pins {
+                    let di = active_pins.iter().position(|&p| p == pin).unwrap_or(0);
                     let meta = CHANNELS[pin];
-                    let default_y = digital_top + (di as f64 + 0.5) * row_h;
-                    let y = (default_y + user_offsets[pin]).clamp(digital_top + 10.0, height - 8.0);
-                    let amp = (row_h * 0.24).clamp(3.0, 13.0);
+                    let default_y = plot_top + (di as f64 + 0.5) * band_h;
+                    let y = (default_y + user_offsets[pin]).clamp(plot_top + 10.0, height - 8.0);
+                    let amp = (band_h * 0.18).clamp(3.0, 12.0);
                     let y_hi = y - amp;
                     let y_lo = y + amp;
                     let mode = mode_of(&setup, pin);
-
-                    ctx.set_fill_style_str(if di % 2 == 0 { "#0b0e12" } else { "#0f131a" });
-                    ctx.fill_rect(TAG_W, y - row_h * 0.5, width - TAG_W, row_h);
-                    ctx.set_stroke_style_str("#1b212b");
-                    ctx.begin_path();
-                    ctx.move_to(TAG_W, y + row_h * 0.5 - 0.5);
-                    ctx.line_to(width, y + row_h * 0.5 - 0.5);
-                    ctx.stroke();
 
                     ctx.set_fill_style_str("rgba(12, 16, 21, 0.92)");
                     ctx.fill_rect(3.0, y - 11.0, TAG_W - 6.0, 22.0);
@@ -428,7 +420,7 @@ pub fn BenchCanvas(
                     let px_per_sample = (width - TAG_W) / (v.span_us / 1_000_000.0 * rate);
                     ctx.save();
                     ctx.begin_path();
-                    ctx.rect(TAG_W, digital_top, width - TAG_W, digital_h);
+                    ctx.rect(TAG_W, plot_top, width - TAG_W, plot_h);
                     ctx.clip();
                     ctx.set_stroke_style_str(meta.color);
                     ctx.set_line_width(1.5);
@@ -504,7 +496,7 @@ pub fn BenchCanvas(
                         if x1 < TAG_W || x0 > width {
                             continue;
                         }
-                        let bh = (row_h * 0.34).clamp(9.0, 14.0);
+                        let bh = (band_h * 0.16).clamp(8.0, 13.0);
                         let by = y + amp + 1.0;
                         let is_sel = sel == Some(frame.id);
                         ctx.set_fill_style_str(if is_sel {
@@ -602,12 +594,17 @@ pub fn BenchCanvas(
                     let t1 = (frame.end_sample as f64 - trig) / rate * 1_000_000.0;
                     let x0 = time_to_x(t0);
                     let x1 = time_to_x(t1).max(x0 + 2.0);
+                    let idx = active_pins
+                        .iter()
+                        .position(|&p| p == frame.channel.min(7))
+                        .unwrap_or(0);
+                    let cy = plot_top + (idx as f64 + 0.5) * band_h;
                     ctx.set_stroke_style_str("#58a6ff");
                     ctx.stroke_rect(
                         x0 - 1.0,
-                        digital_top + 2.0,
+                        cy - band_h * 0.5 + 2.0,
                         (x1 - x0) + 2.0,
-                        digital_h - 4.0,
+                        band_h - 4.0,
                     );
                 }
             }

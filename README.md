@@ -7,11 +7,11 @@ oscilloscope-style timebase. It runs on a **Seeed Studio XIAO ESP32-S3** over
 Web Serial (desktop) or WebUSB (Android).
 
 Each of the eight pins `D0`–`D7` can be **Off**, **AD** (D0–D3 only),
-**DI** (digital input), or **DO** (digital output). The eight channels are
-rendered as draggable scope-style tracks: analog channels overlay in the scope
-plot, digital channels use compact lanes beneath it. `D6` / `D7` are labelled
-and reserved for the future UART terminal (`TX` / `RX`) but remain selectable
-as normal channels.
+**DI** (digital input), or **DO** (digital output). All channels share one
+draggable scope plot; digital traces are thin overlays without lane
+backgrounds, so they can be placed on top of each other or over analog traces.
+`D6` / `D7` are labelled and reserved for the future UART terminal
+(`TX` / `RX`) but remain selectable as normal channels.
 
 > This is the first integrated Bench release. The dedicated Logic / Scope /
 > SDR / Serial / Gen apps remain available while the one-program workflow is
@@ -32,8 +32,9 @@ as normal channels.
   rising/falling/any-edge trigger and 0–75 % pre-trigger.
 - **Per-pin digital output:** every DO pin can be Low, High, 1 kHz, 10 kHz or
   100 kHz square. Output readback is captured in the digital stream.
-- **Scope-style channel movement:** drag each channel tag vertically; analog
-  channels share an auto-scaled scope plot, digital channels use compact lanes.
+- **Scope-style channel movement:** all channels share one graticule. Drag any
+  channel tag vertically to move it; digital traces have no lane background and
+  can be overlapped freely with analog traces and each other.
 - **Decoders:** UART, SPI and I²C from the shared logic decoder core. UART is
   preconfigured for `D7` at 115200 baud; the demo mirrors its UART burst to D7.
 - **UART-terminal aware pinout:** `D6` is marked `UART TX`, `D7` is marked
@@ -181,3 +182,4 @@ python scripts/bench_test.py --port COM13 --repeats 10
 ## License
 
 Copyright © 2026 Kari Vierimaa, Kempele — Apache License 2.0.
+
