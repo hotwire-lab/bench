@@ -1,3 +1,4 @@
 User-agent: *
 Allow: /
-Sitemap: https://hotwire-lab.github.io/logic/sitemap.xml
+Sitemap: https://hotwire-lab.github.io/bench/sitemap.xml
+
