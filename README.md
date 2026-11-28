@@ -83,6 +83,20 @@ It validates the `0xB2` frame, 1 MSPS digital rate, ADC rate, trigger index,
 hardware frame is rendered in the browser. This also works when the browser
 cannot open a native Web Serial port picker.
 
+### Restore the Logic Analyzer firmware
+
+The Bench image replaces the stock Logic Analyzer firmware on the same XIAO.
+To restore the bundled LA 1.2.1 image:
+
+```powershell
+$ESP = 'C:\Users\Kari\AppData\Local\Arduino15\packages\esp32\tools\esptool_py\5.3.1\esptool.exe'
+& $ESP --chip esp32s3 --port COM13 write_flash -z `
+  0x0 logic-analyzer/public/firmware/HotWire_XIAO_ESP32S3.ino.bootloader.bin `
+  0x8000 logic-analyzer/public/firmware/HotWire_XIAO_ESP32S3.ino.partitions.bin `
+  0xe000 logic-analyzer/public/firmware/boot_app0.bin `
+  0x10000 logic-analyzer/public/firmware/HotWire_XIAO_ESP32S3.ino.bin
+```
+
 ## Timebase model
 
 ```text

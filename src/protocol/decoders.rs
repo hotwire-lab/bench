@@ -772,7 +772,7 @@ pub fn export_capture_to_vcd(capture: &CaptureDataFrame, channel_names: &[String
     let ps_per_sample = (1e12 / rate).round().max(1.0) as u64;
 
     let mut out = String::with_capacity(capture.samples.len() * 8 + 512);
-    out.push_str("$version HotWire Logic Analyzer $end\n");
+    out.push_str("$version HotWire Bench $end\n");
     out.push_str("$timescale 1ps $end\n");
     out.push_str("$scope module hotwire $end\n");
 
@@ -1063,3 +1063,4 @@ mod tests {
         assert!(vcd.contains("#3000000\n0\""));
     }
 }
+
