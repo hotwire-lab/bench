@@ -1063,4 +1063,3 @@ mod tests {
         assert!(vcd.contains("#3000000\n0\""));
     }
 }
-
