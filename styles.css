@@ -1145,3 +1145,41 @@ body,
   .bench-channel-panel { max-height: 260px; }
   .bench-channel-row { grid-template-columns: 74px 76px 1fr; min-height: 36px; }
 }
+
+/* Selected-channel inspector */
+.bench-inspector {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 5px 10px;
+  background: #0c1015;
+  border-top: 1px solid #1b212b;
+  font: 10.5px 'IBM Plex Mono', ui-monospace, monospace;
+  color: #8b949e;
+  flex-wrap: wrap;
+  z-index: 6;
+}
+.bench-inspector-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+  min-width: 70px;
+}
+.bench-inspector select {
+  background: #151b23;
+  color: #c9d1d9;
+  border: 1px solid #2a3340;
+  border-radius: 4px;
+  min-height: 26px;
+  padding: 2px 5px;
+  font: inherit;
+}
+.bench-inspector-label { color: #6e7681; }
+.bench-inspector-meta { margin-left: auto; color: #7d8796; white-space: nowrap; }
+@media (max-width: 720px) {
+  .bench-inspector { gap: 5px; padding: 5px 6px; }
+  .bench-inspector-meta { width: 100%; margin-left: 0; white-space: normal; }
+  .bench-inspector select { min-height: 32px; }
+}

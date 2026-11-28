@@ -7,6 +7,7 @@ use wasm_bindgen::JsCast;
 
 use crate::components::bench_canvas::{BenchCanvas, WaveformCommand};
 use crate::components::bottom_drawer::BottomDrawer;
+use crate::components::channel_inspector::ChannelInspector;
 use crate::components::channel_panel::ChannelPanel;
 use crate::components::top_toolbar::{CaptureConfig, TopToolbar};
 use crate::protocol::codec::{
@@ -20,7 +21,7 @@ use crate::protocol::decoders::{
 use hotwire_core::protocol::FrameDemuxer;
 use hotwire_core::web::download_text_file;
 
-use crate::protocol::time_format::{format_frequency, format_signed_duration};
+use crate::protocol::time_format::format_frequency;
 use crate::protocol::types::{
     bench_default_channels, BoardCapabilities, CaptureDataFrame, ChannelMode, ChannelSetup,
     DecodedPacket, StatusTelemetry, MAX_FRAME_PAYLOAD_LEN, RATE_PRESETS, TYPE_BENCH_CAPTURE_DATA,
@@ -70,6 +71,7 @@ pub fn App() -> impl IntoView {
     let capturing = RwSignal::new(false);
     let continuous = RwSignal::new(false);
     let channel_setup = RwSignal::new(bench_default_channels());
+    let selected_channel = RwSignal::new(Some(0usize));
     let channel_panel_open = RwSignal::new(false);
     let self_test = RwSignal::new(false);
 
@@ -395,6 +397,13 @@ pub fn App() -> impl IntoView {
             capturing.set(false);
         }
         channel_setup.update(|setup| setup[pin] = next);
+        if next.mode == ChannelMode::Off && selected_channel.get_untracked() == Some(pin) {
+            let first = channel_setup
+                .get_untracked()
+                .iter()
+                .position(|c| c.mode.is_visible());
+            selected_channel.set(first);
+        }
         apply_channels.run(());
     });
     let on_selftest = Callback::new(move |_| {
@@ -517,78 +526,15 @@ pub fn App() -> impl IntoView {
                     channel_labels=channel_labels
                     command=waveform_cmd
                     channel_setup=channel_setup
+                    selected_channel=selected_channel
                 />
             </main>
 
-            {move || {
-                let cap = capture.get()?;
-                let cfg = decoder_config.get();
-                if cfg.kind == DecoderKind::None {
-                    return None;
-                }
-                let frames = decoded_frames.get();
-                let count = frames.len();
-                let rate_hz = cap.sample_rate_hz.max(1) as f64;
-                let trig_idx = cap.trigger_index as f64;
-
-                Some(view! {
-                    <section class="decoded-strip" aria-label="Decoded protocol frames">
-                        <span class="decoded-strip-title">
-                            {format!("{} ({count})", cfg.kind.display_upper())}
-                        </span>
-                        {if count == 0 {
-                            view! {
-                                <span class="decoded-strip-empty">
-                                    {format!(
-                                        "No valid {} frames found in capture — check channel/baud settings",
-                                        cfg.kind.display_upper()
-                                    )}
-                                </span>
-                            }
-                            .into_any()
-                        } else {
-                            let more = count.saturating_sub(200);
-                            view! {
-                                <div class="decoded-strip-list">
-                                    {frames
-                                        .into_iter()
-                                        .take(200)
-                                        .map(|frame| {
-                                            let t_sec = (frame.start_sample as f64 - trig_idx) / rate_hz;
-                                            let t_str = format_signed_duration(t_sec);
-                                            let chip_title = format!("{} @ {t_str}", frame.detail);
-                                            let kind_cls = frame.kind.as_class();
-                                            let fid = frame.id;
-                                            let lbl = frame.label.clone();
-                                            view! {
-                                                <button
-                                                    type="button"
-                                                    class=move || {
-                                                        if selected_frame_id.get() == Some(fid) {
-                                                            format!("decoded-chip decoded-chip-{kind_cls} selected")
-                                                        } else {
-                                                            format!("decoded-chip decoded-chip-{kind_cls}")
-                                                        }
-                                                    }
-                                                    title=chip_title
-                                                    on:click=move |_| on_select_frame.run(frame.clone())
-                                                >
-                                                    <span class="decoded-chip-time">{t_str}</span>
-                                                    <span class="decoded-chip-val">{lbl}</span>
-                                                </button>
-                                            }
-                                        })
-                                        .collect_view()}
-                                    {(more > 0).then(|| {
-                                        view! { <span class="decoded-strip-more">{format!("+{more} more")}</span> }
-                                    })}
-                                </div>
-                            }
-                            .into_any()
-                        }}
-                    </section>
-                })
-            }}
+            <ChannelInspector
+                selected=selected_channel
+                channel_setup=channel_setup
+                on_change=on_channel_change
+            />
 
             <BottomDrawer
                 open=drawer_open

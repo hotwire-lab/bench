@@ -76,6 +76,7 @@ pub fn BenchCanvas(
     channel_labels: RwSignal<[String; 8]>,
     command: RwSignal<Option<(u64, WaveformCommand)>>,
     channel_setup: RwSignal<[ChannelSetup; 8]>,
+    selected_channel: RwSignal<Option<usize>>,
 ) -> impl IntoView {
     let canvas_ref = NodeRef::<html::Canvas>::new();
     let view = RwSignal::new(View {
@@ -185,6 +186,7 @@ pub fn BenchCanvas(
         let setup = channel_setup.get_untracked();
         let user_offsets = offsets.get_untracked();
         let sel = selected_frame_id.get_untracked();
+        let selected_pin = selected_channel.get_untracked();
         let cursor = cursor_us.get_untracked();
         let mouse = mouse_us.get_untracked();
 
@@ -279,6 +281,8 @@ pub fn BenchCanvas(
                 for &pin in &analog_pins {
                     let ai = active_pins.iter().position(|&p| p == pin).unwrap_or(0);
                     let meta = CHANNELS[pin];
+                    let is_sel = selected_pin == Some(pin);
+                    ctx.set_global_alpha(if is_sel { 1.0 } else { 0.42 });
                     let data = cap
                         .analog
                         .as_ref()
@@ -294,8 +298,16 @@ pub fn BenchCanvas(
                     let ground = default_y + user_offsets[pin];
                     let y_ground = ground.clamp(plot_top + 11.0, height - 11.0);
 
-                    ctx.set_fill_style_str("rgba(12, 16, 21, 0.92)");
-                    ctx.fill_rect(3.0, y_ground - 11.0, TAG_W - 6.0, 22.0);
+                    if is_sel {
+                        ctx.set_fill_style_str("rgba(45, 212, 191, 0.18)");
+                        ctx.fill_rect(2.0, y_ground - 12.0, TAG_W - 5.0, 24.0);
+                        ctx.set_stroke_style_str("#2dd4bf");
+                        ctx.set_line_width(1.0);
+                        ctx.stroke_rect(2.5, y_ground - 11.5, TAG_W - 6.0, 23.0);
+                    } else {
+                        ctx.set_fill_style_str("rgba(12, 16, 21, 0.92)");
+                        ctx.fill_rect(3.0, y_ground - 11.0, TAG_W - 6.0, 22.0);
+                    }
                     ctx.set_stroke_style_str(meta.color);
                     ctx.set_line_width(1.2);
                     ctx.begin_path();
@@ -318,9 +330,11 @@ pub fn BenchCanvas(
                     hits.push((pin, y_ground - 12.0, y_ground + 12.0));
 
                     let Some((samples, skew)) = data else {
+                        ctx.set_global_alpha(1.0);
                         continue;
                     };
                     if samples.is_empty() {
+                        ctx.set_global_alpha(1.0);
                         continue;
                     }
                     let t0 = x_to_time(TAG_W);
@@ -357,7 +371,7 @@ pub fn BenchCanvas(
                         ctx.stroke();
                     }
                     ctx.set_stroke_style_str(meta.color);
-                    ctx.set_line_width(1.6);
+                    ctx.set_line_width(if is_sel { 2.6 } else { 1.3 });
                     ctx.save();
                     ctx.begin_path();
                     ctx.rect(TAG_W, plot_top, width - TAG_W, plot_h);
@@ -388,6 +402,7 @@ pub fn BenchCanvas(
                     ctx.set_font("9.5px 'IBM Plex Mono', ui-monospace, monospace");
                     ctx.set_text_align("left");
                     let _ = ctx.fill_text(&format!("{:.0} mV/div", vdiv), 5.0, y_ground + 20.0);
+                    ctx.set_global_alpha(1.0);
                 }
             }
 
@@ -396,6 +411,8 @@ pub fn BenchCanvas(
                 for &pin in &digital_pins {
                     let di = active_pins.iter().position(|&p| p == pin).unwrap_or(0);
                     let meta = CHANNELS[pin];
+                    let is_sel = selected_pin == Some(pin);
+                    ctx.set_global_alpha(if is_sel { 1.0 } else { 0.42 });
                     let default_y = plot_top + (di as f64 + 0.5) * band_h;
                     let y = (default_y + user_offsets[pin]).clamp(plot_top + 10.0, height - 8.0);
                     let amp = (band_h * 0.18).clamp(3.0, 12.0);
@@ -403,8 +420,16 @@ pub fn BenchCanvas(
                     let y_lo = y + amp;
                     let mode = mode_of(&setup, pin);
 
-                    ctx.set_fill_style_str("rgba(12, 16, 21, 0.92)");
-                    ctx.fill_rect(3.0, y - 11.0, TAG_W - 6.0, 22.0);
+                    if is_sel {
+                        ctx.set_fill_style_str("rgba(45, 212, 191, 0.18)");
+                        ctx.fill_rect(2.0, y - 12.0, TAG_W - 5.0, 24.0);
+                        ctx.set_stroke_style_str("#2dd4bf");
+                        ctx.set_line_width(1.0);
+                        ctx.stroke_rect(2.5, y - 11.5, TAG_W - 6.0, 23.0);
+                    } else {
+                        ctx.set_fill_style_str("rgba(12, 16, 21, 0.92)");
+                        ctx.fill_rect(3.0, y - 11.0, TAG_W - 6.0, 22.0);
+                    }
                     ctx.set_fill_style_str(meta.color);
                     ctx.set_font("10px 'IBM Plex Mono', ui-monospace, monospace");
                     ctx.set_text_align("left");
@@ -423,7 +448,7 @@ pub fn BenchCanvas(
                     ctx.rect(TAG_W, plot_top, width - TAG_W, plot_h);
                     ctx.clip();
                     ctx.set_stroke_style_str(meta.color);
-                    ctx.set_line_width(1.5);
+                    ctx.set_line_width(if is_sel { 2.3 } else { 1.2 });
                     if px_per_sample >= 1.0 {
                         let i0 = x_to_sample(TAG_W).floor().max(0.0) as usize;
                         let i1 = x_to_sample(width).ceil().min(total as f64) as usize;
@@ -512,6 +537,7 @@ pub fn BenchCanvas(
                         }
                     }
                     ctx.restore();
+                    ctx.set_global_alpha(1.0);
                 }
             }
 
@@ -562,8 +588,8 @@ pub fn BenchCanvas(
                 }
                 ctx.set_fill_style_str("#c9d1d9");
                 ctx.set_font("10px 'IBM Plex Mono', ui-monospace, monospace");
-                ctx.set_text_align("right");
-                let _ = ctx.fill_text(&txt, width - 6.0, ruler_h / 2.0);
+                ctx.set_text_align("left");
+                let _ = ctx.fill_text(&txt, TAG_W + 6.0, height - 6.0);
             }
 
             if let Some(tb) = cap.timebase.as_ref() {
@@ -633,6 +659,7 @@ pub fn BenchCanvas(
         let _ = channel_labels.get();
         let _ = selected_frame_id.get();
         let _ = channel_setup.get();
+        let _ = selected_channel.get();
         let _ = offsets.get();
         draw();
     });
@@ -653,6 +680,7 @@ pub fn BenchCanvas(
             {
                 let _ = (y0, y1);
                 let _ = canvas.set_pointer_capture(ev.pointer_id());
+                selected_channel.set(Some(pin));
                 channel_drag.set_value(Some((pin, y, offsets.get_untracked()[pin])));
                 return;
             }

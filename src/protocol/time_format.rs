@@ -1,3 +1,4 @@
+#[allow(unused_imports)]
 pub use hotwire_core::format::{
     format_duration, format_frequency, format_resolution, format_signed_duration,
 };

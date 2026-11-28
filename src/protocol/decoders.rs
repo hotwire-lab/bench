@@ -29,6 +29,7 @@ impl DecoderKind {
         }
     }
 
+    #[allow(dead_code)]
     pub fn display_upper(&self) -> &'static str {
         match self {
             DecoderKind::None => "NONE",
@@ -114,6 +115,7 @@ pub enum FrameBadgeKind {
 }
 
 impl FrameBadgeKind {
+    #[allow(dead_code)]
     pub fn as_class(&self) -> &'static str {
         match self {
             FrameBadgeKind::Data => "data",

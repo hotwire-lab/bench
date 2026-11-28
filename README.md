@@ -35,8 +35,13 @@ backgrounds, so they can be placed on top of each other or over analog traces.
 - **Scope-style channel movement:** all channels share one graticule. Drag any
   channel tag vertically to move it; digital traces have no lane background and
   can be overlapped freely with analog traces and each other.
+- **Channel selection:** click a channel tag to bring that trace forward. The
+  selected trace is drawn brighter/thicker; unselected traces are dimmed.
+- **Bottom inspector:** shows the selected pin, mode (`AD/DI/DO`), DO output,
+  ADC channel and auto V/div hint. Drag the tag to move the channel.
 - **Decoders:** UART, SPI and I²C from the shared logic decoder core. UART is
-  preconfigured for `D7` at 115200 baud; the demo mirrors its UART burst to D7.
+  preconfigured for `D7` at 115200 baud; decoded frames are drawn directly on
+  the canvas.
 - **UART-terminal aware pinout:** `D6` is marked `UART TX`, `D7` is marked
   `UART RX`, and both remain part of the eight-channel list.
 - **No-wiring self-test:** D0=1 kHz, D1=2 kHz, D6=10 kHz and D7=UART `0x55`.
@@ -182,4 +187,3 @@ python scripts/bench_test.py --port COM13 --repeats 10
 ## License
 
 Copyright © 2026 Kari Vierimaa, Kempele — Apache License 2.0.
-
