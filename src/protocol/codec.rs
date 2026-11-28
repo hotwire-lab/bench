@@ -314,6 +314,13 @@ mod tests {
         assert_valid_cmd(&batch);
         assert_eq!(&batch[2..7], &[CMD_BATCH_FORCE, 0x0f, 0x05, 0xf0, 0x00]);
 
+        let ch = build_bench_ch_cfg_cmd(3, ChannelMode::Analog, 0, 50);
+        assert_valid_cmd(&ch);
+        assert_eq!(&ch[2..7], &[CMD_BENCH_CH_CFG, 3, 1, 0, 50]);
+        let apply = build_bench_apply_cmd();
+        assert_valid_cmd(&apply);
+        assert_eq!(apply[2], CMD_BENCH_APPLY);
+
         let la_cap = build_la_capture_cmd(10, Some(3), 1, 2, 32);
         assert_valid_cmd(&la_cap);
         assert_eq!(&la_cap[2..7], &[CMD_LA_CAPTURE, 10, 3, 0x21, 32]);
