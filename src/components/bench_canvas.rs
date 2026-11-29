@@ -12,7 +12,9 @@ use crate::protocol::types::{
     CaptureDataFrame, ChannelMode, ChannelSetup, BENCH_FLAG_ADC_CLIP, BENCH_FLAG_ADC_OVERRUN,
     BENCH_FLAG_GEN_ON, BENCH_FLAG_SELFTEST, CHANNELS,
 };
-use crate::view::{format_vdiv, shift_offset, step_vdiv, ChannelView};
+use crate::view::{
+    format_gain, format_vdiv, shift_offset, step_digital_gain, step_vdiv, ChannelView,
+};
 
 const TAG_W: f64 = 68.0;
 const RULER_H: f64 = 28.0;
@@ -425,7 +427,8 @@ pub fn BenchCanvas(
                     let default_y = plot_top + (di as f64 + 0.5) * band_h;
                     let y = (default_y + views[pin].offset_div * px_per_div)
                         .clamp(plot_top + 10.0, height - 8.0);
-                    let amp = (band_h * 0.18).clamp(3.0, 12.0);
+                    let gain = views[pin].digital_gain.clamp(0.25, 4.0);
+                    let amp = (band_h * 0.11 * gain).clamp(2.0, band_h * 0.45);
                     let y_hi = y - amp;
                     let y_lo = y + amp;
                     let mode = mode_of(&setup, pin);
@@ -452,7 +455,7 @@ pub fn BenchCanvas(
                     let _ =
                         ctx.fill_text(&format!("{} {mode_text}{uart}", meta.label), 5.0, y - 2.0);
                     ctx.set_fill_style_str("#7d8796");
-                    let _ = ctx.fill_text("drag ↕", 5.0, y + 9.0);
+                    let _ = ctx.fill_text(&format!("{} ↕", format_gain(gain)), 5.0, y + 9.0);
                     hits.push((pin, y - 12.0, y + 12.0));
 
                     // Step waveform. At low zoom, draw per-pixel min/max.
@@ -823,15 +826,25 @@ pub fn BenchCanvas(
                 .rev()
                 .find(|(_, y0, y1)| y >= *y0 && y <= *y1)
             {
-                if mode_of(&channel_setup.get_untracked(), pin) == ChannelMode::Analog {
-                    let direction = if ev.delta_y() > 0.0 { 1 } else { -1 };
-                    let current = channel_views.get_untracked()[pin]
-                        .vdiv_mv
-                        .or_else(|| Some(auto_vdivs.get_value()[pin]));
-                    channel_views.update(|views| {
-                        views[pin].vdiv_mv = step_vdiv(current, direction);
-                    });
-                    return;
+                let direction = if ev.delta_y() > 0.0 { 1 } else { -1 };
+                match mode_of(&channel_setup.get_untracked(), pin) {
+                    ChannelMode::Analog => {
+                        let current = channel_views.get_untracked()[pin]
+                            .vdiv_mv
+                            .or_else(|| Some(auto_vdivs.get_value()[pin]));
+                        channel_views.update(|views| {
+                            views[pin].vdiv_mv = step_vdiv(current, direction);
+                        });
+                        return;
+                    }
+                    ChannelMode::DigitalIn | ChannelMode::DigitalOut => {
+                        channel_views.update(|views| {
+                            views[pin].digital_gain =
+                                step_digital_gain(views[pin].digital_gain, direction);
+                        });
+                        return;
+                    }
+                    ChannelMode::Off => {}
                 }
             }
         }

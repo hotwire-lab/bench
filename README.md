@@ -42,11 +42,11 @@ backgrounds, so they can be placed on top of each other or over analog traces.
   position, including Off channels. Clicking a chip selects the channel and
   opens its mode, output, scale and position controls.
 - **Per-channel vertical controls:** analog channels have Auto or manual
-  V/div (100 mV–5 V) and a ground position in divisions. Drag the tag to move
-  the channel; roll the wheel over an analog tag to change V/div. The selected
-  channel's POS buttons and reset sit in the bottom bar. Digital channels use
-  position only. The position is kept when the channel mode changes; V/div
-  returns to Auto.
+  V/div (100 mV–5 V) and a ground position in divisions. Digital channels have
+  position plus a height scale (0.5×–3×). Drag any tag to move the channel; roll
+  the wheel over a tag to change its scale (V/div for AD, height for DI/DO).
+  The selected channel's POS buttons and reset sit in the bottom bar. Position
+  is kept when the channel mode changes; analog V/div returns to Auto.
 - **Decoders:** UART, SPI and I²C from the shared logic decoder core. UART is
   preconfigured for `D7` at 115200 baud; decoded frames are drawn directly on
   the canvas.

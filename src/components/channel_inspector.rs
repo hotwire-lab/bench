@@ -1,7 +1,9 @@
 use leptos::prelude::*;
 
 use crate::protocol::types::{ChannelMode, ChannelSetup, CHANNELS};
-use crate::view::{format_vdiv, shift_offset, ChannelView, VDIV_STEPS_MV};
+use crate::view::{
+    format_gain, format_vdiv, shift_offset, ChannelView, DIGITAL_GAIN_STEPS, VDIV_STEPS_MV,
+};
 
 const OUTPUT_OPTIONS: [(u8, &str); 5] = [
     (0, "Low"),
@@ -29,11 +31,18 @@ fn chip_meta(cfg: ChannelSetup, view: ChannelView) -> String {
                 .unwrap_or_else(|| "Auto".to_string()),
             view.offset_div
         ),
-        ChannelMode::DigitalIn => format!("{:+.1} div", view.offset_div),
-        ChannelMode::DigitalOut => {
+        ChannelMode::DigitalIn => {
             format!(
                 "{} · {:+.1} div",
+                format_gain(view.digital_gain),
+                view.offset_div
+            )
+        }
+        ChannelMode::DigitalOut => {
+            format!(
+                "{} · {} · {:+.1} div",
                 output_label(cfg.out_code),
+                format_gain(view.digital_gain),
                 view.offset_div
             )
         }
@@ -172,6 +181,41 @@ pub fn ChannelInspector(
                                     .collect_view()}
                             </select>
                         </Show>
+                        <Show when=move || {
+                            matches!(
+                                channel_setup.get()[pin].mode,
+                                ChannelMode::DigitalIn | ChannelMode::DigitalOut
+                            )
+                        }>
+                            <span class="bench-inspector-label">"SCALE"</span>
+                            <select
+                                aria-label="Selected channel digital height scale"
+                                on:change=move |ev| {
+                                    let value = event_target_value(&ev).parse::<f64>().unwrap_or(1.0);
+                                    channel_views.update(|views| {
+                                        views[pin].digital_gain = value.clamp(0.5, 3.0);
+                                    });
+                                }
+                            >
+                                {DIGITAL_GAIN_STEPS
+                                    .iter()
+                                    .map(|gain| {
+                                        let gain = *gain;
+                                        view! {
+                                            <option
+                                                value=gain.to_string()
+                                                selected=move || {
+                                                    (channel_views.get()[pin].digital_gain - gain).abs()
+                                                        < 0.001
+                                                }
+                                            >
+                                                {format_gain(gain)}
+                                            </option>
+                                        }
+                                    })
+                                    .collect_view()}
+                            </select>
+                        </Show>
                         <span class="bench-inspector-label">"POS"</span>
                         <button
                             type="button"
@@ -223,11 +267,11 @@ pub fn ChannelInspector(
                                         format!("ADC1_CH{pin} · drag tag = POS · wheel tag = SCALE")
                                     }
                                     ChannelMode::DigitalIn => {
-                                        "digital input · drag tag = POS".to_string()
+                                        "digital input · drag tag = POS · wheel tag = SCALE".to_string()
                                     }
                                     ChannelMode::DigitalOut => {
                                         format!(
-                                            "output {} · drag tag = POS",
+                                            "output {} · drag tag = POS · wheel tag = SCALE",
                                             output_label(cfg.out_code)
                                         )
                                     }
