@@ -28,6 +28,7 @@ use crate::protocol::types::{
     TYPE_LA_CAPTURE_DATA, TYPE_STATUS_TELEMETRY,
 };
 use crate::transport::serial::create_logic_transport;
+use crate::view::ChannelView;
 
 const CHANNEL_LABELS_STORAGE_KEY: &str = "hotwire.channelLabels.v1";
 
@@ -71,6 +72,7 @@ pub fn App() -> impl IntoView {
     let capturing = RwSignal::new(false);
     let continuous = RwSignal::new(false);
     let channel_setup = RwSignal::new(bench_default_channels());
+    let channel_views = RwSignal::new([ChannelView::default(); 8]);
     let selected_channel = RwSignal::new(Some(0usize));
     let channel_panel_open = RwSignal::new(false);
     let self_test = RwSignal::new(false);
@@ -396,7 +398,11 @@ pub fn App() -> impl IntoView {
             serial_transport.with_value(|t| t.send_bytes(&cmd));
             capturing.set(false);
         }
+        let prev_mode = channel_setup.get_untracked()[pin].mode;
         channel_setup.update(|setup| setup[pin] = next);
+        if prev_mode != next.mode {
+            channel_views.update(|views| views[pin].vdiv_mv = None);
+        }
         if next.mode == ChannelMode::Off && selected_channel.get_untracked() == Some(pin) {
             let first = channel_setup
                 .get_untracked()
@@ -526,6 +532,7 @@ pub fn App() -> impl IntoView {
                     channel_labels=channel_labels
                     command=waveform_cmd
                     channel_setup=channel_setup
+                    channel_views=channel_views
                     selected_channel=selected_channel
                 />
             </main>
@@ -533,6 +540,7 @@ pub fn App() -> impl IntoView {
             <ChannelInspector
                 selected=selected_channel
                 channel_setup=channel_setup
+                channel_views=channel_views
                 on_change=on_channel_change
             />
 

@@ -2,6 +2,7 @@ mod app;
 mod components;
 mod protocol;
 mod transport;
+mod view;
 
 use app::App;
 use leptos::prelude::*;

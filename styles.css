@@ -1146,26 +1146,88 @@ body,
   .bench-channel-row { grid-template-columns: 74px 76px 1fr; min-height: 36px; }
 }
 
-/* Selected-channel inspector */
+/* All-channel bar + selected-channel editor */
 .bench-inspector {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 42px;
-  padding: 5px 10px;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px 10px 5px;
   background: #0c1015;
   border-top: 1px solid #1b212b;
   font: 10.5px 'IBM Plex Mono', ui-monospace, monospace;
   color: #8b949e;
+}
+.bench-channel-strip {
+  display: flex;
+  gap: 5px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 1px 0 2px;
+  scrollbar-width: thin;
+  scrollbar-color: #2a3340 transparent;
+}
+.bench-channel-chip {
+  flex: 0 0 auto;
+  min-width: 112px;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-areas: "pin mode" "meta meta";
+  gap: 0 6px;
+  align-items: center;
+  padding: 3px 7px;
+  background: #111820;
+  border: 1px solid #202a35;
+  border-radius: 5px;
+  color: #8b949e;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.bench-channel-chip:hover {
+  border-color: #344150;
+  background: #141c26;
+}
+.bench-channel-chip.selected {
+  border-color: #2dd4bf;
+  background: rgba(45, 212, 191, 0.10);
+  box-shadow: 0 0 7px rgba(45, 212, 191, 0.35);
+}
+.bench-channel-chip.off { opacity: 0.58; }
+.bench-channel-chip.selected.off { opacity: 1; }
+.bench-chip-pin {
+  grid-area: pin;
+  font-weight: 700;
+  font-size: 11px;
+}
+.bench-chip-mode {
+  grid-area: mode;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: #c9d1d9;
+  font-size: 9.5px;
+}
+.bench-chip-meta {
+  grid-area: meta;
+  overflow: hidden;
+  color: #6e7681;
+  font-size: 9px;
+  text-overflow: ellipsis;
+}
+.bench-inspector-detail {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
   flex-wrap: wrap;
-  z-index: 6;
 }
 .bench-inspector-title {
   display: flex;
   align-items: center;
   gap: 4px;
+  min-width: 96px;
   font-weight: 600;
-  min-width: 70px;
 }
 .bench-inspector select {
   background: #151b23;
@@ -1177,9 +1239,35 @@ body,
   font: inherit;
 }
 .bench-inspector-label { color: #6e7681; }
+.bench-inspector-value {
+  min-width: 58px;
+  color: #c9d1d9;
+  text-align: center;
+}
+.bench-step,
+.bench-reset {
+  min-width: 25px;
+  min-height: 25px;
+  padding: 0 5px;
+  background: #151b23;
+  border: 1px solid #2a3340;
+  border-radius: 4px;
+  color: #c9d1d9;
+  font: inherit;
+  cursor: pointer;
+}
+.bench-step:hover,
+.bench-reset:hover {
+  border-color: #2dd4bf;
+  color: #2dd4bf;
+}
 .bench-inspector-meta { margin-left: auto; color: #7d8796; white-space: nowrap; }
 @media (max-width: 720px) {
-  .bench-inspector { gap: 5px; padding: 5px 6px; }
+  .bench-inspector { padding: 4px 6px 5px; }
+  .bench-channel-chip { min-width: 104px; }
+  .bench-inspector-detail { gap: 5px; }
   .bench-inspector-meta { width: 100%; margin-left: 0; white-space: normal; }
   .bench-inspector select { min-height: 32px; }
+  .bench-step,
+  .bench-reset { min-width: 32px; min-height: 32px; }
 }

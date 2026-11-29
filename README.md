@@ -35,11 +35,18 @@ backgrounds, so they can be placed on top of each other or over analog traces.
 - **Scope-style channel movement:** all channels share one graticule. Drag any
   channel tag vertically to move it; digital traces have no lane background and
   can be overlapped freely with analog traces and each other.
-- **Channel selection:** click a channel tag to highlight that trace. The
-  selected trace is drawn thicker with a soft glow and its tag gets a glowing
-  outline; the other traces keep their normal brightness.
-- **Bottom inspector:** shows the selected pin, mode (`AD/DI/DO`), DO output,
-  ADC channel and auto V/div hint. Drag the tag to move the channel.
+- **Channel selection:** click a channel tag or bottom-bar chip to highlight
+  that trace. The selected trace is drawn thicker with a soft glow and its tag
+  gets a glowing outline; the other traces keep their normal brightness.
+- **All-channel bottom bar:** every pin `D0`–`D7` is listed with mode and
+  position, including Off channels. Clicking a chip selects the channel and
+  opens its mode, output, scale and position controls.
+- **Per-channel vertical controls:** analog channels have Auto or manual
+  V/div (100 mV–5 V) and a ground position in divisions. Drag the tag to move
+  the channel; roll the wheel over an analog tag to change V/div. The selected
+  channel's POS buttons and reset sit in the bottom bar. Digital channels use
+  position only. The position is kept when the channel mode changes; V/div
+  returns to Auto.
 - **Decoders:** UART, SPI and I²C from the shared logic decoder core. UART is
   preconfigured for `D7` at 115200 baud; decoded frames are drawn directly on
   the canvas.

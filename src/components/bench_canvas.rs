@@ -12,8 +12,10 @@ use crate::protocol::types::{
     CaptureDataFrame, ChannelMode, ChannelSetup, BENCH_FLAG_ADC_CLIP, BENCH_FLAG_ADC_OVERRUN,
     BENCH_FLAG_GEN_ON, BENCH_FLAG_SELFTEST, CHANNELS,
 };
+use crate::view::{format_vdiv, shift_offset, step_vdiv, ChannelView};
 
 const TAG_W: f64 = 68.0;
+const RULER_H: f64 = 28.0;
 
 #[derive(Debug, Clone, Copy)]
 pub enum WaveformCommand {
@@ -76,6 +78,7 @@ pub fn BenchCanvas(
     channel_labels: RwSignal<[String; 8]>,
     command: RwSignal<Option<(u64, WaveformCommand)>>,
     channel_setup: RwSignal<[ChannelSetup; 8]>,
+    channel_views: RwSignal<[ChannelView; 8]>,
     selected_channel: RwSignal<Option<usize>>,
 ) -> impl IntoView {
     let canvas_ref = NodeRef::<html::Canvas>::new();
@@ -86,13 +89,12 @@ pub fn BenchCanvas(
     let cursor_us = RwSignal::new(None::<f64>);
     let show_cursors = RwSignal::new(false);
     let mouse_us = RwSignal::new(None::<f64>);
-    let offsets = RwSignal::new([0.0f64; 8]);
     let pointers: StoredValue<HashMap<i32, (f64, f64)>> = StoredValue::new(HashMap::new());
     let pinch_start: StoredValue<Option<(f64, f64, f64)>> = StoredValue::new(None);
     let drag_start: StoredValue<Option<(f64, f64, f64)>> = StoredValue::new(None);
     let channel_drag: StoredValue<Option<(usize, f64, f64)>> = StoredValue::new(None);
     let tag_hits: StoredValue<Vec<(usize, f64, f64)>> = StoredValue::new(Vec::new());
-    let prev_modes: StoredValue<[u8; 8]> = StoredValue::new([0; 8]);
+    let auto_vdivs: StoredValue<[f64; 8]> = StoredValue::new([1000.0; 8]);
     let prev_capture_len = StoredValue::new(0usize);
 
     let fit = move || {
@@ -115,15 +117,6 @@ pub fn BenchCanvas(
         if prev_capture_len.get_value() == 0 || cap.samples.len() != prev_capture_len.get_value() {
             prev_capture_len.set_value(cap.samples.len());
             fit();
-        }
-    });
-
-    Effect::new(move |_| {
-        let setup = channel_setup.get();
-        let modes = setup.map(|c| c.mode.as_u8());
-        if modes != prev_modes.get_value() {
-            prev_modes.set_value(modes);
-            offsets.set([0.0; 8]);
         }
     });
 
@@ -184,7 +177,7 @@ pub fn BenchCanvas(
         let frames = decoded_frames.get_untracked();
         let labels = channel_labels.get_untracked();
         let setup = channel_setup.get_untracked();
-        let user_offsets = offsets.get_untracked();
+        let views = channel_views.get_untracked();
         let sel = selected_frame_id.get_untracked();
         let selected_pin = selected_channel.get_untracked();
         let cursor = cursor_us.get_untracked();
@@ -203,7 +196,7 @@ pub fn BenchCanvas(
         ctx.line_to(TAG_W - 0.5, height);
         ctx.stroke();
 
-        let ruler_h = 28.0;
+        let ruler_h = RULER_H;
         let plot_top = ruler_h;
         let plot_h = (height - ruler_h).max(80.0);
         let px_per_div = plot_h / 8.0;
@@ -294,7 +287,7 @@ pub fn BenchCanvas(
                             )
                         });
                     let default_y = plot_top + (ai as f64 + 0.5) * band_h + band_h * 0.25;
-                    let ground = default_y + user_offsets[pin];
+                    let ground = default_y + views[pin].offset_div * px_per_div;
                     let y_ground = ground.clamp(plot_top + 11.0, height - 11.0);
 
                     if is_sel {
@@ -361,7 +354,9 @@ pub fn BenchCanvas(
                         hi = 3300.0;
                     }
                     let target_div = (band_h * 0.55 / px_per_div).max(0.5);
-                    let vdiv = nice_step(((hi - lo) as f64) / target_div).clamp(100.0, 5000.0);
+                    let auto_vdiv = nice_step(((hi - lo) as f64) / target_div).clamp(100.0, 5000.0);
+                    auto_vdivs.update_value(|values| values[pin] = auto_vdiv);
+                    let vdiv = views[pin].vdiv_mv.unwrap_or(auto_vdiv).clamp(100.0, 5000.0);
                     let y = |mv: f32| ground - (mv as f64 / vdiv) * px_per_div;
                     let zero_y = y(0.0);
                     if zero_y > plot_top && zero_y < height {
@@ -412,7 +407,7 @@ pub fn BenchCanvas(
                     ctx.set_fill_style_str(meta.color);
                     ctx.set_font("9.5px 'IBM Plex Mono', ui-monospace, monospace");
                     ctx.set_text_align("left");
-                    let _ = ctx.fill_text(&format!("{:.0} mV/div", vdiv), 5.0, y_ground + 20.0);
+                    let _ = ctx.fill_text(&format_vdiv(vdiv), 5.0, y_ground + 20.0);
                 }
             }
 
@@ -423,7 +418,8 @@ pub fn BenchCanvas(
                     let meta = CHANNELS[pin];
                     let is_sel = selected_pin == Some(pin);
                     let default_y = plot_top + (di as f64 + 0.5) * band_h;
-                    let y = (default_y + user_offsets[pin]).clamp(plot_top + 10.0, height - 8.0);
+                    let y = (default_y + views[pin].offset_div * px_per_div)
+                        .clamp(plot_top + 10.0, height - 8.0);
                     let amp = (band_h * 0.18).clamp(3.0, 12.0);
                     let y_hi = y - amp;
                     let y_lo = y + amp;
@@ -689,8 +685,8 @@ pub fn BenchCanvas(
         let _ = channel_labels.get();
         let _ = selected_frame_id.get();
         let _ = channel_setup.get();
+        let _ = channel_views.get();
         let _ = selected_channel.get();
-        let _ = offsets.get();
         draw();
     });
 
@@ -706,12 +702,17 @@ pub fn BenchCanvas(
             if let Some((pin, y0, y1)) = tag_hits
                 .get_value()
                 .into_iter()
+                .rev()
                 .find(|(_, y0, y1)| y >= *y0 && y <= *y1)
             {
                 let _ = (y0, y1);
                 let _ = canvas.set_pointer_capture(ev.pointer_id());
                 selected_channel.set(Some(pin));
-                channel_drag.set_value(Some((pin, y, offsets.get_untracked()[pin])));
+                channel_drag.set_value(Some((
+                    pin,
+                    y,
+                    channel_views.get_untracked()[pin].offset_div,
+                )));
                 return;
             }
         }
@@ -738,11 +739,12 @@ pub fn BenchCanvas(
         let rect = canvas_ref
             .get_untracked()
             .map(|c| c.get_bounding_client_rect());
-        let (x, y, width) = match rect {
+        let (x, y, width, height) = match rect {
             Some(r) => (
                 ev.client_x() as f64 - r.left(),
                 ev.client_y() as f64 - r.top(),
                 r.width(),
+                r.height(),
             ),
             None => return,
         };
@@ -751,8 +753,9 @@ pub fn BenchCanvas(
             v.start_us + ((x - TAG_W) / (width - TAG_W).max(1.0)) * v.span_us,
         ));
         if let Some((pin, y0, start)) = channel_drag.get_value() {
-            let next = start + (y - y0);
-            offsets.update(|o| o[pin] = next.clamp(-height_guard(), height_guard()));
+            let px_per_div = ((height - RULER_H).max(80.0)) / 8.0;
+            let next = shift_offset(start, (y - y0) / px_per_div);
+            channel_views.update(|views| views[pin].offset_div = next);
             return;
         }
         if !pointers.get_value().contains_key(&ev.pointer_id()) {
@@ -807,6 +810,26 @@ pub fn BenchCanvas(
         };
         let width = rect.width();
         let x = ev.client_x() as f64 - rect.left();
+        let y = ev.client_y() as f64 - rect.top();
+        if x < TAG_W {
+            if let Some((pin, _, _)) = tag_hits
+                .get_value()
+                .into_iter()
+                .rev()
+                .find(|(_, y0, y1)| y >= *y0 && y <= *y1)
+            {
+                if mode_of(&channel_setup.get_untracked(), pin) == ChannelMode::Analog {
+                    let direction = if ev.delta_y() > 0.0 { 1 } else { -1 };
+                    let current = channel_views.get_untracked()[pin]
+                        .vdiv_mv
+                        .or_else(|| Some(auto_vdivs.get_value()[pin]));
+                    channel_views.update(|views| {
+                        views[pin].vdiv_mv = step_vdiv(current, direction);
+                    });
+                    return;
+                }
+            }
+        }
         let v = view.get_untracked();
         let anchor = v.start_us + ((x - TAG_W) / (width - TAG_W).max(1.0)) * v.span_us;
         let factor = if ev.delta_y() > 0.0 { 1.18 } else { 1.0 / 1.18 };
@@ -860,8 +883,4 @@ pub fn BenchCanvas(
             on:dblclick=on_dblclick
         />
     }
-}
-
-fn height_guard() -> f64 {
-    400.0
 }
