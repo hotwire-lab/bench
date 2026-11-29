@@ -96,6 +96,9 @@ trunk serve --port 8085
 ```
 
 Bundled firmware for the in-app Web Flasher is in `public/firmware/`.
+Current firmware is `0.2.1-bench`; the ADC timebase uses the configured
+83.3 kSPS total, and the ADC DMA tail is drained before extraction so analog
+and digital channels stay aligned.
 
 ## Hardware-in-the-loop test
 
@@ -131,6 +134,15 @@ Trigger paths:
 This sweeps rising/falling/any edge with all four pre-trigger ratios, checks
 free run, verifies DO-pin triggering, and confirms that AD pins and constant
 sources produce the expected `AUTO` timeout.
+
+D5 → D0 loopback check (requires a jumper from D5 to D0):
+
+```powershell
+.venv\Scripts\python scripts\bench_d5_d0_test.py --port COM13
+```
+
+This drives D5 as a 1 kHz DO, triggers on D5, and checks that D0's ADC sees
+the same 1 kHz signal with the correct timebase.
 
 ### Restore the Logic Analyzer firmware
 

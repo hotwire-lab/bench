@@ -14,8 +14,8 @@ the signal axis.
 | `trigger_index` | digital sample index at the trigger |
 | `adc_trigger_q16` | trigger position inside the analog vector, Q16.16 |
 | `digital_rate_hz` | actual measured digital sample rate |
-| `adc_total_rate_hz` | actual measured total ADC conversion rate |
-| `adc_channel_rate_hz` | actual per-channel ADC rate (total / 2) |
+| `adc_total_rate_hz` | configured total ADC conversion rate |
+| `adc_channel_rate_hz` | per-channel ADC rate (total / active AD channels) |
 | `skew[ch]` | ADC channel slot skew in µs |
 
 ## Time conversion

@@ -48,7 +48,7 @@
 // Hardware Constants & Channel Mapping
 // -----------------------------------------------------------------------------
 
-#define HOTWIRE_FW_VERSION "0.2.0-bench"
+#define HOTWIRE_FW_VERSION "0.2.1-bench"
 
 static const uint8_t CHANNEL_COUNT = 8;
 #if CONFIG_IDF_TARGET_ESP32C6
@@ -1342,11 +1342,11 @@ static void benchExtractAnalog(uint32_t digRateHz, uint32_t digCount, uint16_t t
     return;
   }
 
-  const uint64_t elapsed = (benchAdcStopUs > benchAdcStartUs) ? (benchAdcStopUs - benchAdcStartUs) : 1;
-  uint32_t chMeasured = (uint32_t)(((uint64_t)benchAdcWriteCount[first] * 1000000ULL) / elapsed);
-  if (chMeasured < 500) chMeasured = BENCH_ADC_TOTAL_RATE_HZ / (analogCount ? analogCount : 1U);
-  benchAdcTotalRateMeasured = chMeasured * analogCount;
-  const uint32_t chRate = chMeasured;
+  // The ADC is configured for a fixed total conversion rate. Derive the
+  // per-channel rate from that configuration; the DMA write count can trail
+  // the digital window slightly and would bias the measured rate low.
+  const uint32_t chRate = BENCH_ADC_TOTAL_RATE_HZ / (analogCount ? analogCount : 1U);
+  benchAdcTotalRateMeasured = chRate * analogCount;
 
   const uint64_t digEndUs = benchDigStartUs + ((uint64_t)digCount * 1000000ULL) / digRateHz;
   int64_t startIdx = 0;
@@ -1561,8 +1561,11 @@ static void LA_Capture_Core1(void* arg) {
 
     benchStage = 3;
     benchTrigUs = benchDigStartUs + ((uint64_t)trigIndex * 1000000ULL) / (actualRateHz ? actualRateHz : 1U);
-    benchSetCapture(false);
+    // Keep the ADC capture armed briefly so its task drains the DMA block
+    // containing the tail of the digital capture window.
     vTaskDelay(pdMS_TO_TICKS(30));
+    benchSetCapture(false);
+    vTaskDelay(pdMS_TO_TICKS(5));
     benchStage = 4;
     benchExtractAnalog(actualRateHz, actualSamples, trigIndex);
     benchStage = 5;
