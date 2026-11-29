@@ -440,6 +440,33 @@ pub fn App() -> impl IntoView {
                 .position(|c| c.mode.is_visible());
             selected_channel.set(first);
         }
+
+        // Applying a channel config disables the firmware self-test. Reflect
+        // that in the UI instead of leaving a stale active button.
+        if self_test.get_untracked() {
+            self_test.set(false);
+        }
+
+        // AD and Off pins have no usable digital trigger level. If the current
+        // trigger source becomes invalid, fall back to the first DI/DO pin or
+        // Free Run.
+        let setup = channel_setup.get_untracked();
+        if let Some(trigger) = capture_config.get_untracked().trigger_channel {
+            let valid = setup
+                .get(trigger as usize)
+                .map(|cfg| matches!(cfg.mode, ChannelMode::DigitalIn | ChannelMode::DigitalOut))
+                .unwrap_or(false);
+            if !valid {
+                let fallback = setup
+                    .iter()
+                    .position(|cfg| {
+                        matches!(cfg.mode, ChannelMode::DigitalIn | ChannelMode::DigitalOut)
+                    })
+                    .map(|pin| pin as u8);
+                capture_config.update(|cfg| cfg.trigger_channel = fallback);
+            }
+        }
+
         persist_views.run(());
         apply_channels.run(());
     });
@@ -500,6 +527,7 @@ pub fn App() -> impl IntoView {
                 decoder_config=decoder_config
                 has_capture=has_capture
                 channel_labels=channel_labels
+                channel_setup=channel_setup
                 drawer_open=drawer_open
                 on_toggle_drawer=on_toggle_drawer
                 on_connect=on_connect

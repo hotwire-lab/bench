@@ -582,10 +582,17 @@ pub fn BenchCanvas(
                 }
             }
 
-            // Trigger line across the plot
+            // Trigger line across the plot. Amber = triggered, yellow = auto
+            // timeout, gray = free run.
             let tx = time_to_x(0.0).round() + 0.5;
             if tx >= TAG_W && tx <= width {
-                ctx.set_stroke_style_str("#f0883e");
+                ctx.set_stroke_style_str(if cap.auto_triggered {
+                    "#d29922"
+                } else if cap.triggered {
+                    "#f0883e"
+                } else {
+                    "#5a6472"
+                });
                 ctx.set_line_width(1.25);
                 ctx.begin_path();
                 ctx.move_to(tx, ruler_h);
@@ -647,6 +654,11 @@ pub fn BenchCanvas(
                     badge.push_str(" · SELF-TEST");
                 } else if tb.flags & BENCH_FLAG_GEN_ON != 0 {
                     badge.push_str(" · OUTPUTS");
+                }
+                if cap.auto_triggered {
+                    badge.push_str(" · AUTO TRIG");
+                } else if cap.triggered {
+                    badge.push_str(" · TRIGGERED");
                 }
                 ctx.set_fill_style_str("#8b949e");
                 ctx.set_font("10px 'IBM Plex Mono', ui-monospace, monospace");

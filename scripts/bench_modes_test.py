@@ -32,7 +32,7 @@ def configure(port: serial.Serial, modes: list[tuple[int, int]], outputs: dict[i
 
 
 def capture(port: serial.Serial) -> dict:
-    port.write(command(0x20, 6, 0, 0x21, 32))  # 1 MHz, free run, 32k
+    port.write(command(0x20, 6, 0xFF, 0x21, 32))  # 1 MHz, free run, 32k
     frame = read_frame(port)
     if frame is None:
         raise RuntimeError("no capture frame")

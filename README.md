@@ -122,6 +122,16 @@ Channel-role combinations:
 This checks all-DI, four-AD + four-DI and per-pin DO output/readback, then
 restores the default `D0/D1 = AD`, `D2–D7 = DI` layout.
 
+Trigger paths:
+
+```powershell
+.venv\Scripts\python scripts\bench_trigger_test.py --port COM13
+```
+
+This sweeps rising/falling/any edge with all four pre-trigger ratios, checks
+free run, verifies DO-pin triggering, and confirms that AD pins and constant
+sources produce the expected `AUTO` timeout.
+
 ### Restore the Logic Analyzer firmware
 
 The Bench image replaces the stock Logic Analyzer firmware on the same XIAO.
@@ -154,6 +164,13 @@ metadata layout, uncertainty and limitations.
   83.3 kSPS total). With four AD channels, first-to-last skew is ≈36 µs. This
   is reported per channel; it is not a simultaneous-sampling ADC.
 - Analog trigger is not implemented yet; trigger is digital-edge only.
+- Trigger source must be `DI` or `DO`. `AD` and `Off` pins are excluded from
+  the trigger selector because they have no usable digital trigger level.
+- At 100 kHz and above, the high-speed capture path waits at most 20 ms for
+  an edge. For slow signals use 50 kHz or lower; a timed-out capture is marked
+  `AUTO TRIG` on the canvas.
+- Applying a channel configuration disables the firmware self-test. The UI
+  clears the SELF-TEST button at the same time.
 - A pin in `AD` mode is owned by the ADC, so its digital lane is not shown.
   Use `DI`/`DO` when the digital readback is required.
 - Outputs are square/PWM only (no DDS sine).

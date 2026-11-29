@@ -4,7 +4,9 @@ use leptos::prelude::*;
 
 use crate::protocol::decoders::{DecoderConfig, DecoderKind};
 use crate::protocol::time_format::{format_duration, format_resolution};
-use crate::protocol::types::{PreTriggerRatio, TriggerEdge, CHANNELS, DEPTH_PRESETS, RATE_PRESETS};
+use crate::protocol::types::{
+    ChannelMode, ChannelSetup, PreTriggerRatio, TriggerEdge, CHANNELS, DEPTH_PRESETS, RATE_PRESETS,
+};
 use crate::transport::serial::TransportSnapshot;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +45,7 @@ pub fn TopToolbar(
     decoder_config: RwSignal<DecoderConfig>,
     has_capture: Signal<bool>,
     channel_labels: RwSignal<[String; 8]>,
+    channel_setup: RwSignal<[ChannelSetup; 8]>,
     drawer_open: RwSignal<bool>,
     on_toggle_drawer: Callback<()>,
     on_connect: Callback<()>,
@@ -236,6 +239,7 @@ pub fn TopToolbar(
                         <select
                             aria-label="Trigger channel"
                             class="ctrl-select"
+                            title="Trigger source must be DI or DO. At 100 kHz+ the firmware waits max 20 ms for an edge; use 50 kHz or lower for slow signals."
                             prop:value=move || {
                                 match capture_config.get().trigger_channel {
                                     None => "free".to_string(),
@@ -252,29 +256,37 @@ pub fn TopToolbar(
                             <option value="free" selected=move || capture_config.get().trigger_channel.is_none()>
                                 "Free Run"
                             </option>
-                            {CHANNELS
-                                .iter()
-                                .map(|c| {
-                                    let ch = c.ch;
-                                    let base = c.label;
-                                    view! {
-                                        <option
-                                            value=ch.to_string()
-                                            selected=move || capture_config.get().trigger_channel == Some(ch as u8)
-                                        >
-                                            {move || {
-                                                let labels = channel_labels.get();
-                                                let alias = labels[ch].trim();
-                                                if alias.is_empty() {
-                                                    base.to_string()
-                                                } else {
-                                                    format!("{base} ({alias})")
-                                                }
-                                            }}
-                                        </option>
-                                    }
-                                })
-                                .collect_view()}
+                            {move || {
+                                CHANNELS
+                                    .iter()
+                                    .filter(|c| {
+                                        matches!(
+                                            channel_setup.get()[c.ch].mode,
+                                            ChannelMode::DigitalIn | ChannelMode::DigitalOut
+                                        )
+                                    })
+                                    .map(|c| {
+                                        let ch = c.ch;
+                                        let base = c.label;
+                                        view! {
+                                            <option
+                                                value=ch.to_string()
+                                                selected=move || capture_config.get().trigger_channel == Some(ch as u8)
+                                            >
+                                                {move || {
+                                                    let labels = channel_labels.get();
+                                                    let alias = labels[ch].trim();
+                                                    if alias.is_empty() {
+                                                        base.to_string()
+                                                    } else {
+                                                        format!("{base} ({alias})")
+                                                    }
+                                                }}
+                                            </option>
+                                        }
+                                    })
+                                    .collect_view()
+                            }}
                         </select>
                     </label>
 
