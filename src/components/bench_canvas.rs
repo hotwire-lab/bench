@@ -343,19 +343,24 @@ pub fn BenchCanvas(
                         .min(samples.len() as f64) as usize;
                     let a = first_idx.min(samples.len().saturating_sub(1));
                     let b = last_idx.max(a + 1).min(samples.len());
-                    let mut lo = f32::INFINITY;
-                    let mut hi = f32::NEG_INFINITY;
-                    for &mv in &samples[a..b] {
-                        lo = lo.min(mv);
-                        hi = hi.max(mv);
-                    }
-                    if !lo.is_finite() || !hi.is_finite() {
-                        lo = 0.0;
-                        hi = 3300.0;
-                    }
-                    let target_div = (band_h * 0.55 / px_per_div).max(0.5);
-                    let auto_vdiv = nice_step(((hi - lo) as f64) / target_div).clamp(100.0, 5000.0);
-                    auto_vdivs.update_value(|values| values[pin] = auto_vdiv);
+                    let auto_vdiv = if views[pin].vdiv_mv.is_none() {
+                        let mut lo = f32::INFINITY;
+                        let mut hi = f32::NEG_INFINITY;
+                        for &mv in &samples[a..b] {
+                            lo = lo.min(mv);
+                            hi = hi.max(mv);
+                        }
+                        if !lo.is_finite() || !hi.is_finite() {
+                            lo = 0.0;
+                            hi = 3300.0;
+                        }
+                        let target_div = (band_h * 0.55 / px_per_div).max(0.5);
+                        let value = nice_step(((hi - lo) as f64) / target_div).clamp(100.0, 5000.0);
+                        auto_vdivs.update_value(|values| values[pin] = value);
+                        value
+                    } else {
+                        auto_vdivs.get_value()[pin]
+                    };
                     let vdiv = views[pin].vdiv_mv.unwrap_or(auto_vdiv).clamp(100.0, 5000.0);
                     let y = |mv: f32| ground - (mv as f64 / vdiv) * px_per_div;
                     let zero_y = y(0.0);
