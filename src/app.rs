@@ -28,9 +28,34 @@ use crate::protocol::types::{
     TYPE_LA_CAPTURE_DATA, TYPE_STATUS_TELEMETRY,
 };
 use crate::transport::serial::create_logic_transport;
-use crate::view::ChannelView;
+use crate::view::{sanitize_view, ChannelView};
 
 const CHANNEL_LABELS_STORAGE_KEY: &str = "hotwire.channelLabels.v1";
+const CHANNEL_VIEWS_STORAGE_KEY: &str = "hotwire.channelViews.v1";
+
+fn load_channel_views() -> [ChannelView; 8] {
+    let mut out = [ChannelView::default(); 8];
+    let Some(raw) = hotwire_core::web::local_storage_get(CHANNEL_VIEWS_STORAGE_KEY) else {
+        return out;
+    };
+    let Ok(parsed) = serde_json::from_str::<Vec<ChannelView>>(&raw) else {
+        return out;
+    };
+    if parsed.len() != 8 {
+        return out;
+    }
+    for (slot, mut view) in out.iter_mut().zip(parsed) {
+        sanitize_view(&mut view);
+        *slot = view;
+    }
+    out
+}
+
+fn save_channel_views(views: &[ChannelView; 8]) {
+    if let Ok(json) = serde_json::to_string(views) {
+        hotwire_core::web::local_storage_set(CHANNEL_VIEWS_STORAGE_KEY, &json);
+    }
+}
 
 fn load_channel_labels() -> [String; 8] {
     let empty: [String; 8] = Default::default();
@@ -72,7 +97,11 @@ pub fn App() -> impl IntoView {
     let capturing = RwSignal::new(false);
     let continuous = RwSignal::new(false);
     let channel_setup = RwSignal::new(bench_default_channels());
-    let channel_views = RwSignal::new([ChannelView::default(); 8]);
+    let channel_views = RwSignal::new(load_channel_views());
+    let effective_vdivs = RwSignal::new([1000.0f64; 8]);
+    let persist_views = Callback::new(move |_| {
+        save_channel_views(&channel_views.get_untracked());
+    });
     let selected_channel = RwSignal::new(Some(0usize));
     let channel_panel_open = RwSignal::new(false);
     let self_test = RwSignal::new(false);
@@ -411,6 +440,7 @@ pub fn App() -> impl IntoView {
                 .position(|c| c.mode.is_visible());
             selected_channel.set(first);
         }
+        persist_views.run(());
         apply_channels.run(());
     });
     let on_selftest = Callback::new(move |_| {
@@ -534,7 +564,9 @@ pub fn App() -> impl IntoView {
                     command=waveform_cmd
                     channel_setup=channel_setup
                     channel_views=channel_views
+                    effective_vdivs=effective_vdivs
                     selected_channel=selected_channel
+                    on_views_changed=persist_views
                 />
             </main>
 
@@ -542,7 +574,9 @@ pub fn App() -> impl IntoView {
                 selected=selected_channel
                 channel_setup=channel_setup
                 channel_views=channel_views
+                effective_vdivs=effective_vdivs
                 on_change=on_channel_change
+                on_views_changed=persist_views
             />
 
             <BottomDrawer

@@ -81,7 +81,9 @@ pub fn BenchCanvas(
     command: RwSignal<Option<(u64, WaveformCommand)>>,
     channel_setup: RwSignal<[ChannelSetup; 8]>,
     channel_views: RwSignal<[ChannelView; 8]>,
+    effective_vdivs: RwSignal<[f64; 8]>,
     selected_channel: RwSignal<Option<usize>>,
+    on_views_changed: Callback<()>,
 ) -> impl IntoView {
     let canvas_ref = NodeRef::<html::Canvas>::new();
     let view = RwSignal::new(View {
@@ -364,6 +366,9 @@ pub fn BenchCanvas(
                         auto_vdivs.get_value()[pin]
                     };
                     let vdiv = views[pin].vdiv_mv.unwrap_or(auto_vdiv).clamp(100.0, 5000.0);
+                    if (effective_vdivs.get_untracked()[pin] - vdiv).abs() > 0.01 {
+                        effective_vdivs.update(|values| values[pin] = vdiv);
+                    }
                     let y = |mv: f32| ground - (mv as f64 / vdiv) * px_per_div;
                     let zero_y = y(0.0);
                     if zero_y > plot_top && zero_y < height {
@@ -804,6 +809,7 @@ pub fn BenchCanvas(
     };
 
     let on_pointer_up = move |ev: web_sys::PointerEvent| {
+        let was_dragging = channel_drag.get_value().is_some();
         channel_drag.set_value(None);
         pointers.update_value(|m| {
             m.remove(&ev.pointer_id());
@@ -811,6 +817,9 @@ pub fn BenchCanvas(
         if pointers.get_value().is_empty() {
             drag_start.set_value(None);
             pinch_start.set_value(None);
+        }
+        if was_dragging {
+            on_views_changed.run(());
         }
     };
 
@@ -841,6 +850,7 @@ pub fn BenchCanvas(
                         channel_views.update(|views| {
                             views[pin].vdiv_mv = step_vdiv(current, direction);
                         });
+                        on_views_changed.run(());
                         return;
                     }
                     ChannelMode::DigitalIn | ChannelMode::DigitalOut => {
@@ -848,6 +858,7 @@ pub fn BenchCanvas(
                             views[pin].digital_gain =
                                 step_digital_gain(views[pin].digital_gain, direction);
                         });
+                        on_views_changed.run(());
                         return;
                     }
                     ChannelMode::Off => {}

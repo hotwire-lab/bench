@@ -1,5 +1,8 @@
+use serde::{Deserialize, Serialize};
+
 /// Per-channel view settings shared by the canvas, bottom bar and app state.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ChannelView {
     /// Vertical ground offset in scope divisions (positive = down).
     pub offset_div: f64,
@@ -28,6 +31,24 @@ pub fn format_vdiv(mv: f64) -> String {
     } else {
         format!("{:.0} mV/div", mv)
     }
+}
+
+pub fn sanitize_view(view: &mut ChannelView) {
+    if !view.offset_div.is_finite() {
+        view.offset_div = 0.0;
+    }
+    view.offset_div = view.offset_div.clamp(-4.0, 4.0);
+
+    if let Some(vdiv) = view.vdiv_mv {
+        if !vdiv.is_finite() || !(100.0..=5000.0).contains(&vdiv) {
+            view.vdiv_mv = None;
+        }
+    }
+
+    if !view.digital_gain.is_finite() {
+        view.digital_gain = 1.0;
+    }
+    view.digital_gain = view.digital_gain.clamp(0.5, 3.0);
 }
 
 pub fn format_gain(gain: f64) -> String {
@@ -105,5 +126,45 @@ mod tests {
         assert_eq!(format_gain(1.0), "1×");
         assert_eq!(format_gain(1.5), "1.5×");
         assert_eq!(format_gain(2.0), "2×");
+    }
+
+    #[test]
+    fn sanitize_clamps_bad_saved_values() {
+        let mut view = ChannelView {
+            offset_div: 99.0,
+            vdiv_mv: Some(50.0),
+            digital_gain: 8.0,
+        };
+        sanitize_view(&mut view);
+        assert_eq!(view.offset_div, 4.0);
+        assert_eq!(view.vdiv_mv, None);
+        assert_eq!(view.digital_gain, 3.0);
+
+        let mut view = ChannelView {
+            offset_div: f64::NAN,
+            vdiv_mv: Some(f64::INFINITY),
+            digital_gain: f64::NAN,
+        };
+        sanitize_view(&mut view);
+        assert_eq!(view.offset_div, 0.0);
+        assert_eq!(view.vdiv_mv, None);
+        assert_eq!(view.digital_gain, 1.0);
+    }
+
+    #[test]
+    fn serde_roundtrip_and_legacy_defaults() {
+        let views = [ChannelView {
+            offset_div: 0.5,
+            vdiv_mv: Some(500.0),
+            digital_gain: 2.0,
+        }; 8];
+        let json = serde_json::to_string(&views).unwrap();
+        let back: Vec<ChannelView> = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.len(), 8);
+        assert_eq!(back[0], views[0]);
+
+        let legacy: ChannelView =
+            serde_json::from_str(r#"{"offset_div":0.2,"vdiv_mv":null}"#).unwrap();
+        assert_eq!(legacy.digital_gain, 1.0);
     }
 }

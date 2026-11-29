@@ -40,13 +40,18 @@ backgrounds, so they can be placed on top of each other or over analog traces.
   gets a glowing outline; the other traces keep their normal brightness.
 - **All-channel bottom bar:** every pin `D0`–`D7` is listed with mode and
   position, including Off channels. Clicking a chip selects the channel and
-  opens its mode, output, scale and position controls.
+  opens its mode, output, scale and position controls. Analog chips show the
+  effective scale (`~5.0 V/div` = auto). The strip scrolls to the selected
+  channel, and the detail row stays one line tall on narrow screens.
 - **Per-channel vertical controls:** analog channels have Auto or manual
   V/div (100 mV–5 V) and a ground position in divisions. Digital channels have
   position plus a height scale (0.5×–3×). Drag any tag to move the channel; roll
   the wheel over a tag to change its scale (V/div for AD, height for DI/DO).
   The selected channel's POS buttons and reset sit in the bottom bar. Position
   is kept when the channel mode changes; analog V/div returns to Auto.
+- **Saved view settings:** per-channel position, manual V/div and digital height
+  are stored in browser `localStorage` (`hotwire.channelViews.v1`) and restored
+  on reload.
 - **Decoders:** UART, SPI and I²C from the shared logic decoder core. UART is
   preconfigured for `D7` at 115200 baud; decoded frames are drawn directly on
   the canvas.

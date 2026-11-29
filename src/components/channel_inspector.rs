@@ -1,3 +1,4 @@
+use leptos::html;
 use leptos::prelude::*;
 
 use crate::protocol::types::{ChannelMode, ChannelSetup, CHANNELS};
@@ -21,14 +22,14 @@ fn output_label(code: u8) -> &'static str {
         .unwrap_or("Low")
 }
 
-fn chip_meta(cfg: ChannelSetup, view: ChannelView) -> String {
+fn chip_meta(cfg: ChannelSetup, view: ChannelView, effective_vdiv: f64) -> String {
     match cfg.mode {
         ChannelMode::Off => "off".to_string(),
         ChannelMode::Analog => format!(
             "{} · {:+.1} div",
             view.vdiv_mv
                 .map(format_vdiv)
-                .unwrap_or_else(|| "Auto".to_string()),
+                .unwrap_or_else(|| format!("~{}", format_vdiv(effective_vdiv))),
             view.offset_div
         ),
         ChannelMode::DigitalIn => {
@@ -54,11 +55,30 @@ pub fn ChannelInspector(
     selected: RwSignal<Option<usize>>,
     channel_setup: RwSignal<[ChannelSetup; 8]>,
     channel_views: RwSignal<[ChannelView; 8]>,
+    effective_vdivs: RwSignal<[f64; 8]>,
     on_change: Callback<(usize, ChannelSetup)>,
+    on_views_changed: Callback<()>,
 ) -> impl IntoView {
+    let strip_ref = NodeRef::<html::Div>::new();
+    let detail_ref = NodeRef::<html::Div>::new();
+    Effect::new(move |_| {
+        let Some(pin) = selected.get() else {
+            return;
+        };
+        if let Some(detail) = detail_ref.get() {
+            detail.set_scroll_left(0);
+        }
+        let Some(strip) = strip_ref.get() else {
+            return;
+        };
+        if let Ok(Some(element)) = strip.query_selector(&format!("[data-pin=\"{pin}\"]")) {
+            element.scroll_into_view_with_bool(false);
+        }
+    });
+
     view! {
         <section class="bench-inspector" aria-label="Channels and selected channel settings">
-            <div class="bench-channel-strip" aria-label="All channels">
+            <div class="bench-channel-strip" aria-label="All channels" node_ref=strip_ref>
                 {CHANNELS
                     .iter()
                     .map(|meta| {
@@ -74,6 +94,7 @@ pub fn ChannelInspector(
                                 class:off=move || channel_setup.get()[pin].mode == ChannelMode::Off
                                 aria-pressed=move || (selected.get() == Some(pin)).to_string()
                                 aria-label=format!("Select channel {label}")
+                                data-pin=pin.to_string()
                                 on:click=move |_| selected.set(Some(pin))
                             >
                                 <span class="bench-chip-pin" style=format!("color:{color}")>
@@ -84,7 +105,11 @@ pub fn ChannelInspector(
                                     {uart.map(|u| view! { <em class="bench-uart-badge">{u}</em> })}
                                 </span>
                                 <span class="bench-chip-meta">
-                                    {move || chip_meta(channel_setup.get()[pin], channel_views.get()[pin])}
+                                    {move || chip_meta(
+                                        channel_setup.get()[pin],
+                                        channel_views.get()[pin],
+                                        effective_vdivs.get()[pin],
+                                    )}
                                 </span>
                             </button>
                         }
@@ -92,7 +117,7 @@ pub fn ChannelInspector(
                     .collect_view()}
             </div>
 
-            <div class="bench-inspector-detail">
+            <div class="bench-inspector-detail" node_ref=detail_ref>
                 {move || {
                     let pin = selected.get()?;
                     let meta = CHANNELS.get(pin)?;
@@ -160,6 +185,7 @@ pub fn ChannelInspector(
                                         value.parse::<f64>().ok()
                                     };
                                     channel_views.update(|views| views[pin].vdiv_mv = next);
+                                    on_views_changed.run(());
                                 }
                             >
                                 <option value="auto" selected=move || channel_views.get()[pin].vdiv_mv.is_none()>
@@ -180,6 +206,11 @@ pub fn ChannelInspector(
                                     })
                                     .collect_view()}
                             </select>
+                            <Show when=move || channel_views.get()[pin].vdiv_mv.is_none()>
+                                <span class="bench-inspector-auto">
+                                    {move || format!("= {}", format_vdiv(effective_vdivs.get()[pin]))}
+                                </span>
+                            </Show>
                         </Show>
                         <Show when=move || {
                             matches!(
@@ -195,6 +226,7 @@ pub fn ChannelInspector(
                                     channel_views.update(|views| {
                                         views[pin].digital_gain = value.clamp(0.5, 3.0);
                                     });
+                                    on_views_changed.run(());
                                 }
                             >
                                 {DIGITAL_GAIN_STEPS
@@ -227,6 +259,7 @@ pub fn ChannelInspector(
                                     views[pin].offset_div =
                                         shift_offset(views[pin].offset_div, -0.1);
                                 });
+                                on_views_changed.run(());
                             }
                         >
                             "−"
@@ -244,6 +277,7 @@ pub fn ChannelInspector(
                                     views[pin].offset_div =
                                         shift_offset(views[pin].offset_div, 0.1);
                                 });
+                                on_views_changed.run(());
                             }
                         >
                             "+"
@@ -255,6 +289,7 @@ pub fn ChannelInspector(
                             title="Reset position to 0 div"
                             on:click=move |_| {
                                 channel_views.update(|views| views[pin].offset_div = 0.0);
+                                on_views_changed.run(());
                             }
                         >
                             "0"
