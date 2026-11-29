@@ -378,6 +378,7 @@ pub fn App() -> impl IntoView {
     });
     let on_select_frame = Callback::new(move |frame: DecodedFrameAnnotation| {
         selected_frame_id.set(Some(frame.id));
+        selected_channel.set(Some(frame.channel.min(7)));
         send_waveform_cmd(WaveformCommand::FocusSampleRange {
             start: frame.start_sample,
             end: frame.end_sample,

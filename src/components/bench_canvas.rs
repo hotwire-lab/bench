@@ -553,7 +553,9 @@ pub fn BenchCanvas(
                         let t1 = (frame.end_sample as f64 - trig) / rate * 1_000_000.0;
                         let x0 = time_to_x(t0);
                         let x1 = time_to_x(t1).max(x0 + 2.0);
-                        if x1 < TAG_W || x0 > width {
+                        let bx0 = x0.max(TAG_W);
+                        let bx1 = x1.min(width);
+                        if bx1 <= bx0 {
                             continue;
                         }
                         let bh = (band_h * 0.16).clamp(8.0, 13.0);
@@ -564,11 +566,11 @@ pub fn BenchCanvas(
                         } else {
                             "rgba(57,197,207,0.26)"
                         });
-                        ctx.fill_rect(x0.max(TAG_W), by, (x1 - x0).min(width - TAG_W), bh);
-                        if x1 - x0 > 34.0 {
+                        ctx.fill_rect(bx0, by, bx1 - bx0, bh);
+                        if bx1 - bx0 > 34.0 {
                             ctx.set_fill_style_str("#c5f7fa");
                             ctx.set_font("9px 'IBM Plex Mono', ui-monospace, monospace");
-                            let _ = ctx.fill_text(&frame.label, x0.max(TAG_W) + 2.0, by + bh / 2.0);
+                            let _ = ctx.fill_text(&frame.label, bx0 + 2.0, by + bh / 2.0);
                         }
                     }
                     ctx.restore();
@@ -652,20 +654,24 @@ pub fn BenchCanvas(
                 if let Some(frame) = frames.iter().find(|f| f.id == id) {
                     let t0 = (frame.start_sample as f64 - trig) / rate * 1_000_000.0;
                     let t1 = (frame.end_sample as f64 - trig) / rate * 1_000_000.0;
-                    let x0 = time_to_x(t0);
-                    let x1 = time_to_x(t1).max(x0 + 2.0);
-                    let idx = active_pins
-                        .iter()
-                        .position(|&p| p == frame.channel.min(7))
-                        .unwrap_or(0);
-                    let cy = plot_top + (idx as f64 + 0.5) * band_h;
-                    ctx.set_stroke_style_str("#58a6ff");
-                    ctx.stroke_rect(
-                        x0 - 1.0,
-                        cy - band_h * 0.5 + 2.0,
-                        (x1 - x0) + 2.0,
-                        band_h - 4.0,
-                    );
+                    let x0 = time_to_x(t0).max(TAG_W);
+                    let x1 = time_to_x(t1).max(x0 + 2.0).min(width);
+                    let pin = frame.channel.min(7);
+                    if x1 > x0 {
+                        if let Some(idx) = active_pins.iter().position(|&p| p == pin) {
+                            let mode = mode_of(&setup, pin);
+                            if matches!(mode, ChannelMode::DigitalIn | ChannelMode::DigitalOut) {
+                                let default_y = plot_top + (idx as f64 + 0.5) * band_h;
+                                let y = (default_y + views[pin].offset_div * px_per_div)
+                                    .clamp(plot_top + 10.0, height - 8.0);
+                                let gain = views[pin].digital_gain.clamp(0.25, 4.0);
+                                let amp = (band_h * 0.11 * gain).clamp(2.0, band_h * 0.45);
+                                let bh = (band_h * 0.16).clamp(8.0, 13.0);
+                                ctx.set_stroke_style_str("#58a6ff");
+                                ctx.stroke_rect(x0 - 1.0, y + amp, (x1 - x0) + 2.0, bh + 2.0);
+                            }
+                        }
+                    }
                 }
             }
         } else {
