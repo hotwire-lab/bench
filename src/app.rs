@@ -489,9 +489,10 @@ pub fn App() -> impl IntoView {
             if !resp.ok() {
                 return;
             }
-            let Ok(buf_val) =
-                wasm_bindgen_futures::JsFuture::from(resp.array_buffer().unwrap()).await
-            else {
+            let Ok(buffer_promise) = resp.array_buffer() else {
+                return;
+            };
+            let Ok(buf_val) = wasm_bindgen_futures::JsFuture::from(buffer_promise).await else {
                 return;
             };
             let bytes = js_sys::Uint8Array::new(&buf_val).to_vec();

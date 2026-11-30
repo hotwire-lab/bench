@@ -43,6 +43,7 @@ def frequency(bits: list[int], rate: float) -> float:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", default="COM13")
+    ap.add_argument("--one-ad", action="store_true", help="capture D0 only (tests ADC ring headroom)")
     args = ap.parse_args()
     failures: list[str] = []
     port = serial.Serial(args.port, 115200, timeout=0.2)
@@ -51,11 +52,10 @@ def main() -> int:
 
     try:
         port.write(command(0x32, 0))  # self-test off
-        configure(
-            port,
-            [(0, 1), (1, 1), (2, 2), (3, 2), (4, 2), (5, 3), (6, 2), (7, 2)],
-            {5: 2},  # D5 = 1 kHz square
-        )
+        modes = [(0, 1), (1, 1), (2, 2), (3, 2), (4, 2), (5, 3), (6, 2), (7, 2)]
+        if args.one_ad:
+            modes = [(0, 1)] + [(pin, 2) for pin in range(1, 8)]
+        configure(port, modes, {5: 2})  # D5 = 1 kHz square
         data = capture(port)
         print(
             f"flags=0x{data['flags']:02x} trig={data['trig_index']} "
