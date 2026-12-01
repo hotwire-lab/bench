@@ -87,7 +87,7 @@ impl DemoSimulator {
             })
             .collect();
         let json = format!(
-            r#"{{"board":"XIAO-ESP32-S3","firmware":"0.2.3-bench-demo","schema":2,"tool":"bench","bench":true,"channels":8,"maxChannels":8,"analogChannels":4,"modes":["ad","di","do"],"maxRateHz":20000000,"maxDepth":32768,"pins":[{}]}}"#,
+            r#"{{"board":"XIAO-ESP32-S3","firmware":"0.2.4-bench-demo","schema":2,"tool":"bench","bench":true,"channels":8,"maxChannels":8,"analogChannels":4,"modes":["ad","di","do"],"maxRateHz":20000000,"maxDepth":32768,"pins":[{}]}}"#,
             pins.join(",")
         );
         encode_response_frame(TYPE_BOARD_CAPABILITIES, json.as_bytes())
@@ -290,7 +290,7 @@ impl DemoSimulator {
                 }
             }
         } else if cmd == "version" {
-            outputs.push(b"\r\nHotWire-XIAO-ESP32S3 Bench Demo v0.2.3\r\n".to_vec());
+            outputs.push(b"\r\nHotWire-XIAO-ESP32S3 Bench Demo v0.2.4\r\n".to_vec());
         } else if !cmd.is_empty() {
             outputs.push(format!("\r\nUnknown demo command: {cmd}\r\n").into_bytes());
         }

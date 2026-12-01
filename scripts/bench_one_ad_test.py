@@ -33,7 +33,9 @@ def frequency(bits: list[int], rate: float) -> float:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", default="COM13")
+    ap.add_argument("--ad-pin", type=int, choices=(0, 1), default=0)
     args = ap.parse_args()
+    expected_hz = 1000.0 if args.ad_pin == 0 else 2000.0
     failures: list[str] = []
     port = serial.Serial(args.port, 115200, timeout=0.2)
     time.sleep(0.4)
@@ -41,7 +43,10 @@ def main() -> int:
 
     try:
         # Configure before enabling self-test: applying channels disables it.
-        configure(port, [(0, 1)] + [(pin, 2) for pin in range(1, 8)])
+        configure(
+            port,
+            [(args.ad_pin, 1)] + [(pin, 2) for pin in range(8) if pin != args.ad_pin],
+        )
         port.write(command(0x32, 1))  # self-test on
         time.sleep(0.25)
 
@@ -61,22 +66,34 @@ def main() -> int:
             failures.append("auto trigger timeout")
         if data["trig_index"] != 16384:
             failures.append(f"trigger index {data['trig_index']} != 16384")
-        if data["analog_mask"] != 0x01:
-            failures.append(f"analog mask 0x{data['analog_mask']:02x}")
-        if data["adc_count"] < 2500:
-            failures.append(f"short analog capture {data['adc_count']}")
+        expected_mask = 1 << args.ad_pin
+        if data["analog_mask"] != expected_mask:
+            failures.append(
+                f"analog mask 0x{data['analog_mask']:02x}, expected 0x{expected_mask:02x}"
+            )
+        if not (2650 <= data["adc_count"] <= 2800):
+            failures.append(
+                f"unexpected analog capture length {data['adc_count']} "
+                "(expected about one 32k digital window)"
+            )
 
-        a0 = data["analog0"]
-        if not a0:
-            failures.append("no D0 analog data")
+        analog = data["analog"].get(args.ad_pin, [])
+        if not analog:
+            failures.append(f"no D{args.ad_pin} analog data")
         else:
-            lo, hi = min(a0), max(a0)
-            f0 = frequency([1 if value > 1650 else 0 for value in a0], data["adc_ch"])
-            print(f"D0 swing={lo}..{hi} mV, frequency={f0:.1f} Hz")
+            lo, hi = min(analog), max(analog)
+            f0 = frequency(
+                [1 if value > 1650 else 0 for value in analog],
+                data["adc_ch"],
+            )
+            print(
+                f"D{args.ad_pin} swing={lo}..{hi} mV, frequency={f0:.1f} Hz "
+                f"(expected {expected_hz:.0f} Hz)"
+            )
             if hi - lo < 2500:
-                failures.append(f"D0 swing {lo}..{hi} mV")
-            if not (900.0 <= f0 <= 1100.0):
-                failures.append(f"D0 frequency {f0:.1f} Hz")
+                failures.append(f"D{args.ad_pin} swing {lo}..{hi} mV")
+            if abs(f0 - expected_hz) > expected_hz * 0.05:
+                failures.append(f"D{args.ad_pin} frequency {f0:.1f} Hz")
 
         d6 = channel_bits(data["digital"], 6)
         f6 = frequency(d6, data["dig_rate"])

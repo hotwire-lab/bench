@@ -96,7 +96,7 @@ trunk serve --port 8085
 ```
 
 Bundled firmware for the in-app Web Flasher is in `public/firmware/`.
-Current firmware is `0.2.3-bench`; the ADC timebase uses the configured
+Current firmware is `0.2.4-bench`; the ADC timebase uses the configured
 83.3 kSPS total, and the ADC DMA tail is drained before extraction so analog
 and digital channels stay aligned. The ADC ring has 8192 entries per channel,
 which keeps the 1-AD path safe with the 30 ms DMA drain.
@@ -149,10 +149,11 @@ The 1-AD path has its own self-test check:
 
 ```powershell
 .venv\Scripts\python scripts\bench_one_ad_test.py --port COM13
+.venv\Scripts\python scripts\bench_one_ad_test.py --port COM13 --ad-pin 1
 ```
 
 This verifies the 8192-entry ADC ring, the 1-AD timebase and a 1 kHz D0
-capture with a 10 kHz D6 trigger.
+(or 2 kHz D1) capture with a 10 kHz D6 trigger.
 
 ### Restore the Logic Analyzer firmware
 

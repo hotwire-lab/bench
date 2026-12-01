@@ -2,24 +2,20 @@
  * SPDX-License-Identifier: Apache-2.0
  * Copyright (c) 2026 Kari Vierimaa, Kempele
  *
- * HotWire Pocket Lab — 8-Channel Logic Analyzer & Tri-State Force I/O Firmware
- * Supported Target Boards:
- *   - Seeed Studio XIAO ESP32-S3 (Dual-Core Xtensa 240 MHz)
- *   - Seeed Studio XIAO ESP32-C6 (Single-Core RISC-V 160 MHz)
+ * HotWire Bench — 8-channel mixed-signal AD/DI/DO firmware
+ * Bundled target: Seeed Studio XIAO ESP32-S3 (8 MB PSRAM, dual-core 240 MHz).
+ * The ESP32-C6 code path is retained for a future build; V0.2 bundles S3 only.
  *
  * Required Arduino IDE Tools Settings:
  *   XIAO ESP32-S3:
  *     - Board: "XIAO_ESP32S3" (Seeed Studio XIAO ESP32S3)
- *     - USB CDC On Boot: "Enabled"
+ *     - USB Mode: "Hardware CDC and JTAG"
+ *     - USB CDC On Boot: "Default"
  *     - CPU Frequency: "240MHz (WiFi)"
- *     - USB Mode: "Hardware CDC and JTAG" (or "USB-OTG (TinyUSB)")
+ *     - PSRAM: "OPI PSRAM"
  *     Pin Mapping (D0..D7): GPIO { 1, 2, 3, 4, 5, 6, 43, 44 }
  *
- *   XIAO ESP32-C6:
- *     - Board: "XIAO_ESP32C6" (Seeed Studio XIAO ESP32C6)
- *     - USB CDC On Boot: "Enabled"
- *     - CPU Frequency: "160MHz (WiFi)"
- *     Pin Mapping (D0..D7): GPIO { 0, 1, 2, 21, 22, 23, 16, 17 }
+ *   XIAO ESP32-C6: not bundled in V0.2.
  */
 
 #include <Arduino.h>
@@ -48,7 +44,7 @@
 // Hardware Constants & Channel Mapping
 // -----------------------------------------------------------------------------
 
-#define HOTWIRE_FW_VERSION "0.2.3-bench"
+#define HOTWIRE_FW_VERSION "0.2.4-bench"
 
 static const uint8_t CHANNEL_COUNT = 8;
 #if CONFIG_IDF_TARGET_ESP32C6
@@ -1158,6 +1154,8 @@ static volatile uint32_t benchAdcReadErrors = 0;
 static volatile uint32_t benchAdcActiveBlocks = 0;
 static volatile uint32_t benchAdcSkipped = 0;
 static volatile uint32_t benchFrameCount = 0;
+
+static uint8_t benchFirstAnalog();
 static volatile uint32_t benchLastAdcCount = 0;
 static volatile uint32_t benchLastDigCount = 0;
 static volatile uint32_t benchLastPayload = 0;
@@ -1191,9 +1189,11 @@ static void benchAdcTask(void* arg) {
     benchAdcActiveBlocks++;
 
     const uint32_t n = ret / SOC_ADC_DIGI_RESULT_BYTES;
-    if (n > 0 && benchAdcWriteCount[0] == 0) {
+    const uint8_t firstCh = benchFirstAnalog();
+    if (n > 0 && firstCh != 0xFF && benchAdcWriteCount[firstCh] == 0) {
       // Back-date the first sample by the DMA block duration; this keeps
-      // t0 close to the physical sampling instant.
+      // t0 close to the physical sampling instant. Use the first active
+      // channel, not a hard-coded D0: AD may be enabled on D1-D3 only.
       benchAdcStartUs = (uint64_t)esp_timer_get_time() - ((uint64_t)n * 1000000ULL) / BENCH_ADC_TOTAL_RATE_HZ;
     }
     for (uint32_t i = 0; i + SOC_ADC_DIGI_RESULT_BYTES <= ret; i += SOC_ADC_DIGI_RESULT_BYTES) {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""HotWire Bench V0.1 hardware-in-the-loop test on an ESP32-S3 (COM13).
+"""HotWire Bench hardware-in-the-loop test on an ESP32-S3 (COM13).
 
 Runs the firmware self-test (D0=1 kHz, D1=2 kHz, D6=10 kHz, D7=UART 115200),
 captures one mixed-signal frame at 1 MSPS / 83.3 kSPS total, validates the

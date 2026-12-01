@@ -42,10 +42,11 @@ their sample grids are different.
 
 - **Digital trigger:** ±0.5 digital sample. At 1 MSPS this is ±0.5 µs.
 - **Analog timing:** ±0.5 analog sample plus ADC noise and hysteresis. At
-  41.7 kSPS/ch this is ±12 µs.
-- **Channel skew:** the two ADC channels are converted sequentially. At
-  83.3 kSPS total, channel 1 is approximately 12 µs after channel 0. The
-  canvas draws channel 1 with this offset; it is also reported in the frame.
+  41.7 kSPS/ch (2 AD channels) this is ±12 µs.
+- **Channel skew:** up to four ADC channels are converted sequentially. With
+  N active AD channels the slot skew is approximately `1 / total ADC rate`
+  (≈12 µs at 83.3 kSPS). The canvas draws each channel with its reported
+  offset; the offset is also included in the frame.
 - **Absolute time:** `esp_timer` is a device session clock, not UTC. Do not
   compare absolute timestamps across devices without a hardware sync pulse.
 - **Gaps:** the device sets an overrun/abort flag if a DMA or capture gap
