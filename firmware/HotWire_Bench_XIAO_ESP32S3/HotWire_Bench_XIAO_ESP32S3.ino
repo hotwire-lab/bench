@@ -48,7 +48,7 @@
 // Hardware Constants & Channel Mapping
 // -----------------------------------------------------------------------------
 
-#define HOTWIRE_FW_VERSION "0.2.2-bench"
+#define HOTWIRE_FW_VERSION "0.2.3-bench"
 
 static const uint8_t CHANNEL_COUNT = 8;
 #if CONFIG_IDF_TARGET_ESP32C6
@@ -138,13 +138,12 @@ static volatile bool benchAdcCaptureActive = false;
 static volatile bool benchAdcConfigDirty = true;
 static volatile uint32_t benchAdcWriteCount[4] = { 0, 0, 0, 0 };
 static volatile uint64_t benchAdcStartUs = 0;
-static volatile uint64_t benchAdcStopUs = 0;
 static volatile bool benchSelfTest = false;
 static volatile uint64_t benchDigStartUs = 0;
 static volatile uint64_t benchTrigUs = 0;
 static uint16_t benchAdcCount = 0;
 static uint16_t benchAdcTrigIndex = 0;
-static uint32_t benchAdcTotalRateMeasured = BENCH_ADC_TOTAL_RATE_HZ;
+static uint32_t benchAdcTotalRateHz = BENCH_ADC_TOTAL_RATE_HZ;
 static bool benchAdcInited = false;
 static adc_continuous_handle_t benchAdcHandle = nullptr;
 
@@ -1217,11 +1216,9 @@ static void benchSetCapture(bool active) {
   if (active) {
     for (uint8_t ch = 0; ch < 4; ++ch) benchAdcWriteCount[ch] = 0;
     benchAdcStartUs = (uint64_t)esp_timer_get_time();
-    benchAdcStopUs = 0;
     benchAdcCaptureActive = true;
   } else {
     benchAdcCaptureActive = false;
-    benchAdcStopUs = (uint64_t)esp_timer_get_time();
   }
 }
 
@@ -1338,7 +1335,7 @@ static void benchExtractAnalog(uint32_t digRateHz, uint32_t digCount, uint16_t t
   const uint8_t first = benchFirstAnalog();
   const uint8_t analogCount = benchAnalogCount();
   if (!benchAdcInited || mask == 0 || first == 0xFF || benchAdcWriteCount[first] == 0 || digRateHz == 0) {
-    benchAdcTotalRateMeasured = BENCH_ADC_TOTAL_RATE_HZ;
+    benchAdcTotalRateHz = BENCH_ADC_TOTAL_RATE_HZ;
     return;
   }
 
@@ -1346,7 +1343,7 @@ static void benchExtractAnalog(uint32_t digRateHz, uint32_t digCount, uint16_t t
   // per-channel rate from that configuration; the DMA write count can trail
   // the digital window slightly and would bias the measured rate low.
   const uint32_t chRate = BENCH_ADC_TOTAL_RATE_HZ / (analogCount ? analogCount : 1U);
-  benchAdcTotalRateMeasured = chRate * analogCount;
+  benchAdcTotalRateHz = chRate * analogCount;
 
   const uint64_t digEndUs = benchDigStartUs + ((uint64_t)digCount * 1000000ULL) / digRateHz;
   int64_t startIdx = 0;
@@ -1411,7 +1408,7 @@ static void sendBenchCaptureFrame(
   if (adcCount == 0 && benchAnalogMask != 0) flags |= BENCH_FLAG_ADC_OVERRUN;
   p[1] = flags;
 
-  const uint32_t adcTotal = (analogCount == 0) ? 0 : benchAdcTotalRateMeasured;
+  const uint32_t adcTotal = (analogCount == 0) ? 0 : benchAdcTotalRateHz;
   const uint32_t adcCh = (analogCount == 0) ? 0 : adcTotal / analogCount;
   put_u32(p + 2, digRateHz);
   put_u32(p + 6, adcTotal);

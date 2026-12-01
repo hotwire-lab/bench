@@ -96,7 +96,7 @@ trunk serve --port 8085
 ```
 
 Bundled firmware for the in-app Web Flasher is in `public/firmware/`.
-Current firmware is `0.2.2-bench`; the ADC timebase uses the configured
+Current firmware is `0.2.3-bench`; the ADC timebase uses the configured
 83.3 kSPS total, and the ADC DMA tail is drained before extraction so analog
 and digital channels stay aligned. The ADC ring has 8192 entries per channel,
 which keeps the 1-AD path safe with the 30 ms DMA drain.
