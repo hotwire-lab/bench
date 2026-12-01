@@ -48,7 +48,7 @@
 // Hardware Constants & Channel Mapping
 // -----------------------------------------------------------------------------
 
-#define HOTWIRE_FW_VERSION "0.2.1-bench"
+#define HOTWIRE_FW_VERSION "0.2.2-bench"
 
 static const uint8_t CHANNEL_COUNT = 8;
 #if CONFIG_IDF_TARGET_ESP32C6
@@ -115,7 +115,7 @@ static const uint8_t BENCH_FLAG_ADC_CLIP    = 0x20;
 static const uint8_t BENCH_FLAG_DIG_ABORT   = 0x40;
 
 static const uint32_t BENCH_ADC_TOTAL_RATE_HZ = 83333UL;
-static const uint16_t BENCH_ADC_RING_CAP = 4096;
+static const uint16_t BENCH_ADC_RING_CAP = 8192;
 static const uint16_t BENCH_ADC_MAX_OUT = 3072;
 
 static uint16_t benchAdcRing[4][BENCH_ADC_RING_CAP];

@@ -54,7 +54,7 @@ def main() -> int:
         port.write(command(0x32, 0))  # self-test off
         modes = [(0, 1), (1, 1), (2, 2), (3, 2), (4, 2), (5, 3), (6, 2), (7, 2)]
         if args.one_ad:
-            modes = [(0, 1)] + [(pin, 2) for pin in range(1, 8)]
+            modes = [(0, 1), (5, 3)] + [(pin, 2) for pin in range(1, 8) if pin != 5]
         configure(port, modes, {5: 2})  # D5 = 1 kHz square
         data = capture(port)
         print(
