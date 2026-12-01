@@ -19,7 +19,7 @@ backgrounds, so they can be placed on top of each other or over analog traces.
 
 ![HotWire Bench mixed-signal capture](docs/bench.jpg)
 
-## Features (V0.2)
+## Features
 
 - **Max 8 configurable channels:** each pin selects `Off / AD / DI / DO`.
   AD is available on `D0`–`D3`; DI and DO on all eight pins.
@@ -30,6 +30,10 @@ backgrounds, so they can be placed on top of each other or over analog traces.
   (per-channel rate = total / active AD channels), eFuse calibration to mV.
 - **Digital capture:** 1 MSPS default, 32 k samples (32.8 ms),
   rising/falling/any-edge trigger and 0–75 % pre-trigger.
+- **Analog threshold trigger:** any AD channel (`D0`–`D3`) can trigger on a
+  0–3300 mV level with rising, falling or any crossing. The threshold is set in
+  the top bar; the ADC task detects the crossing and stops the same
+  pre-triggered digital capture window. Requires firmware `0.3.0` or newer.
 - **Per-pin digital output:** every DO pin can be Low, High, 1 kHz, 10 kHz or
   100 kHz square. Output readback is captured in the digital stream.
 - **Scope-style channel movement:** all channels share one graticule. Drag any
@@ -96,7 +100,7 @@ trunk serve --port 8085
 ```
 
 Bundled firmware for the in-app Web Flasher is in `public/firmware/`.
-Current firmware is `0.2.4-bench`; the ADC timebase uses the configured
+Current firmware is `0.3.0-bench`; the ADC timebase uses the configured
 83.3 kSPS total, and the ADC DMA tail is drained before extraction so analog
 and digital channels stay aligned. The ADC ring has 8192 entries per channel,
 which keeps the 1-AD path safe with the 30 ms DMA drain.
@@ -133,8 +137,19 @@ Trigger paths:
 ```
 
 This sweeps rising/falling/any edge with all four pre-trigger ratios, checks
-free run, verifies DO-pin triggering, and confirms that AD pins and constant
-sources produce the expected `AUTO` timeout.
+free run, verifies DO-pin triggering, and confirms that constant sources
+produce the expected `AUTO` timeout.
+
+Analog-threshold trigger check:
+
+```powershell
+.venv\Scripts\python scripts\bench_analog_trigger_test.py --port COM13
+```
+
+This tests D0/D1 AD threshold triggering, rising/falling/any crossings, all
+pre-trigger ratios, low-speed capture, an above-signal level (`AUTO` timeout),
+the D5→D0 loopback, and that the D5 edge and AD crossing stay within about one
+ADC DMA frame of the trigger position.
 
 D5 → D0 loopback check (requires a jumper from D5 to D0):
 
@@ -181,14 +196,17 @@ The canvas converts every stream to time before drawing. It never draws analog
 and digital by sample index. See [`docs/timing.md`](docs/timing.md) for the
 metadata layout, uncertainty and limitations.
 
-### Known V0.2 limits
+### Known limits
 
 - ADC channels are multiplexed: **slot skew ≈ 1 / total ADC rate** (≈12 µs at
   83.3 kSPS total). With four AD channels, first-to-last skew is ≈36 µs. This
   is reported per channel; it is not a simultaneous-sampling ADC.
-- Analog trigger is not implemented yet; trigger is digital-edge only.
-- Trigger source must be `DI` or `DO`. `AD` and `Off` pins are excluded from
-  the trigger selector because they have no usable digital trigger level.
+- Trigger source can be `AD` (level threshold), `DI` or `DO`. `Off` pins are
+  excluded from the trigger selector. Analog triggering requires firmware
+  `0.3.0` or newer.
+- Analog trigger detection granularity is one 64-sample ADC DMA frame
+  (~0.8 ms at 83.3 kSPS total). The crossing can precede the trigger line by
+  that much and is not a precision comparator.
 - At 100 kHz and above, the high-speed capture path waits at most 20 ms for
   an edge. For slow signals use 50 kHz or lower; a timed-out capture is marked
   `AUTO TRIG` on the canvas.
@@ -210,7 +228,7 @@ metadata layout, uncertainty and limitations.
 ```text
 ESP32-S3 firmware
   ├─ configurable ADC DMA ring (D0–D3, 83.3 kSPS total)
-  ├─ digital capture engine (1 MSPS, 32k, edge trigger)
+  ├─ digital capture engine (1 MSPS, 32k, digital/analog threshold trigger)
   ├─ per-pin DO generator + self-test
   └─ 0xB2 v2 frame: t0/rates/trigger + mode/analog masks +
      8 digital bits + N×u16 mV

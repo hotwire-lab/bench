@@ -10,7 +10,7 @@ the signal axis.
 |---|---|
 | `digital_t0_us` | `esp_timer_get_time()` at the first digital sample (device epoch) |
 | `adc_t0_us` | device time at the start of the analog capture window |
-| `trigger_us` | device time at the digital trigger edge |
+| `trigger_us` | device time at the digital trigger sample |
 | `trigger_index` | digital sample index at the trigger |
 | `adc_trigger_q16` | trigger position inside the analog vector, Q16.16 |
 | `digital_rate_hz` | actual measured digital sample rate |
@@ -42,7 +42,8 @@ their sample grids are different.
 
 - **Digital trigger:** ±0.5 digital sample. At 1 MSPS this is ±0.5 µs.
 - **Analog timing:** ±0.5 analog sample plus ADC noise and hysteresis. At
-  41.7 kSPS/ch (2 AD channels) this is ±12 µs.
+  41.7 kSPS/ch (2 AD channels) this is ±12 µs. Analog triggering adds up to one
+  64-sample ADC DMA frame (~0.8 ms at 83.3 kSPS total) of detection latency.
 - **Channel skew:** up to four ADC channels are converted sequentially. With
   N active AD channels the slot skew is approximately `1 / total ADC rate`
   (≈12 µs at 83.3 kSPS). The canvas draws each channel with its reported
@@ -52,14 +53,28 @@ their sample grids are different.
 - **Gaps:** the device sets an overrun/abort flag if a DMA or capture gap
   occurs. The UI must not draw across a gap as if it were continuous data.
 
-## Why the analog trigger is not in V0.2
+## Analog trigger
 
-The analog path uses a multiplexed ADC. With N active AD channels the
-per-channel rate is `ADC total / N`; the per-slot skew is approximately
-`1 / ADC total` (≈12 µs at 83.3 kSPS). A software edge trigger therefore has
-roughly ±(sample period)/2 resolution. V0.2 uses the 1 MSPS digital edge as the
-trigger source and extracts each analog window around the same device
-timestamp. Analog edge/window/pulse triggers are a planned extension.
+The ADC task compares each sample of the selected AD channel with the
+configured threshold (`0–3300 mV`, command `0x35`). Rising, falling and any
+crossings are supported. An 8 mV hysteresis band suppresses ADC noise around
+the threshold.
+
+The ADC trigger is armed only after the digital pre-trigger ring has been
+filled. Crossings whose samples were taken before arming are ignored. The ADC
+DMA frame is 64 samples, so a crossing is normally observed within ~0.8 ms at
+the 83.3 kSPS total rate. Once the flag is seen, the digital capture loop stops
+at its next sample; that sample is the digital trigger position. The analog
+window is extracted around the same device time, so the digital and analog
+streams stay aligned with each other. The physical threshold crossing can
+appear up to about one ADC DMA frame before the trigger line.
+
+At high sample rates the trigger wait is bounded to 20 ms; at 50 kHz and below
+the low-speed path allows up to 5 s. Timeout behavior is unchanged (`AUTO TRIG`).
+
+The command format is `0x35, level_lo, level_hi, 0, 0`; the threshold is in mV.
+The capture command (`0x20`) uses bit 2 of `p3` as the analog-trigger flag;
+bits 0–1 select the edge and bits 4–5 the pre-trigger ratio.
 
 ## Output time
 

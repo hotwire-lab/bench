@@ -16,6 +16,7 @@ pub struct CaptureConfig {
     pub trigger_channel: Option<u8>,
     pub edge: TriggerEdge,
     pub pre_trigger: PreTriggerRatio,
+    pub analog_trigger_mv: u16,
 }
 
 impl Default for CaptureConfig {
@@ -26,6 +27,7 @@ impl Default for CaptureConfig {
             trigger_channel: Some(6),
             edge: 1,        // Rising
             pre_trigger: 2, // 50%
+            analog_trigger_mv: 1650,
         }
     }
 }
@@ -239,7 +241,7 @@ pub fn TopToolbar(
                         <select
                             aria-label="Trigger channel"
                             class="ctrl-select"
-                            title="Trigger source must be DI or DO. At 100 kHz+ the firmware waits max 20 ms for an edge; use 50 kHz or lower for slow signals."
+                            title="Trigger source can be AD, DI or DO. AD uses an analog level threshold. At 100 kHz+ the firmware waits max 20 ms for an edge; use 50 kHz or lower for slow signals."
                             prop:value=move || {
                                 match capture_config.get().trigger_channel {
                                     None => "free".to_string(),
@@ -262,7 +264,9 @@ pub fn TopToolbar(
                                     .filter(|c| {
                                         matches!(
                                             channel_setup.get()[c.ch].mode,
-                                            ChannelMode::DigitalIn | ChannelMode::DigitalOut
+                                            ChannelMode::Analog
+                                                | ChannelMode::DigitalIn
+                                                | ChannelMode::DigitalOut
                                         )
                                     })
                                     .map(|c| {
@@ -289,6 +293,41 @@ pub fn TopToolbar(
                             }}
                         </select>
                     </label>
+
+                    <Show when=move || {
+                        capture_config
+                            .get()
+                            .trigger_channel
+                            .and_then(|ch| {
+                                channel_setup
+                                    .get()
+                                    .get(ch as usize)
+                                    .map(|cfg| cfg.mode)
+                            })
+                            == Some(ChannelMode::Analog)
+                    }>
+                        <label class="ctrl-field">
+                            <span class="ctrl-label">"Lvl"</span>
+                            <input
+                                class="ctrl-select ctrl-number"
+                                type="number"
+                                min="0"
+                                max="3300"
+                                step="50"
+                                aria-label="Analog trigger level mV"
+                                disabled=controls_locked
+                                prop:value=move || capture_config.get().analog_trigger_mv.to_string()
+                                on:change=move |ev| {
+                                    let level = event_target_value(&ev)
+                                        .parse::<u16>()
+                                        .unwrap_or(1650)
+                                        .min(3300);
+                                    capture_config.update(|cfg| cfg.analog_trigger_mv = level);
+                                }
+                            />
+                            <span class="ctrl-label">"mV"</span>
+                        </label>
+                    </Show>
 
                     <Show when=move || capture_config.get().trigger_channel.is_some()>
                         <div class="seg-group" role="group" aria-label="Trigger edge">

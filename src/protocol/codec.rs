@@ -51,15 +51,30 @@ pub fn build_la_capture_cmd(
     edge: TriggerEdge,
     pre_trigger: PreTriggerRatio,
     blocks_kb: u8,
+    analog_trigger: bool,
 ) -> [u8; 8] {
     let rate = rate_id.min(10);
     let trig_ch = match trigger_channel {
         None => 0xff,
         Some(ch) => ch.min(7),
     };
-    let trig_cfg = encode_trigger_config(edge, pre_trigger);
+    let mut trig_cfg = encode_trigger_config(edge, pre_trigger);
+    if analog_trigger {
+        trig_cfg |= TRIG_FLAG_ANALOG;
+    }
     let blocks = blocks_kb.clamp(1, 32);
     build_command_frame(CMD_LA_CAPTURE, rate, trig_ch, trig_cfg, blocks)
+}
+
+pub fn build_bench_trig_level_cmd(level_mv: u16) -> [u8; 8] {
+    let level = level_mv.min(3300);
+    build_command_frame(
+        CMD_BENCH_TRIG_LVL,
+        (level & 0xFF) as u8,
+        (level >> 8) as u8,
+        0,
+        0,
+    )
 }
 
 pub fn build_la_abort_cmd() -> [u8; 8] {
@@ -321,17 +336,25 @@ mod tests {
         assert_valid_cmd(&apply);
         assert_eq!(apply[2], CMD_BENCH_APPLY);
 
-        let la_cap = build_la_capture_cmd(10, Some(3), 1, 2, 32);
+        let la_cap = build_la_capture_cmd(10, Some(3), 1, 2, 32, false);
         assert_valid_cmd(&la_cap);
         assert_eq!(&la_cap[2..7], &[CMD_LA_CAPTURE, 10, 3, 0x21, 32]);
 
-        let la_free = build_la_capture_cmd(0, None, 0, 0, 16);
+        let la_free = build_la_capture_cmd(0, None, 0, 0, 16, false);
         assert_valid_cmd(&la_free);
         assert_eq!(&la_free[2..7], &[CMD_LA_CAPTURE, 0, 0xff, 0x00, 16]);
 
-        let la_75 = build_la_capture_cmd(8, Some(6), 0, 3, 8);
+        let la_75 = build_la_capture_cmd(8, Some(6), 0, 3, 8, false);
         assert_valid_cmd(&la_75);
         assert_eq!(&la_75[2..7], &[CMD_LA_CAPTURE, 8, 6, 0x30, 8]);
+
+        let analog = build_la_capture_cmd(6, Some(0), 1, 2, 32, true);
+        assert_valid_cmd(&analog);
+        assert_eq!(&analog[2..7], &[CMD_LA_CAPTURE, 6, 0, 0x25, 32]);
+
+        let level = build_bench_trig_level_cmd(1650);
+        assert_valid_cmd(&level);
+        assert_eq!(&level[2..7], &[CMD_BENCH_TRIG_LVL, 0x72, 0x06, 0, 0]);
 
         let sig = build_sig_gen_cmd(2);
         assert_valid_cmd(&sig);

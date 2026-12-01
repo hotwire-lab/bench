@@ -14,6 +14,8 @@ pub const CMD_LA_ABORT: u8 = 0x21;
 pub const CMD_BENCH_SELFTEST: u8 = 0x32;
 pub const CMD_BENCH_CH_CFG: u8 = 0x33;
 pub const CMD_BENCH_APPLY: u8 = 0x34;
+pub const CMD_BENCH_TRIG_LVL: u8 = 0x35;
+pub const TRIG_FLAG_ANALOG: u8 = 0x04;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChannelMode {

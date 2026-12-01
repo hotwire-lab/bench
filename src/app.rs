@@ -11,8 +11,9 @@ use crate::components::channel_inspector::ChannelInspector;
 use crate::components::channel_panel::ChannelPanel;
 use crate::components::top_toolbar::{CaptureConfig, TopToolbar};
 use crate::protocol::codec::{
-    build_bench_apply_cmd, build_bench_ch_cfg_cmd, build_bench_selftest_cmd, build_la_abort_cmd,
-    build_la_capture_cmd, build_release_all_cmd, decode_response_payload,
+    build_bench_apply_cmd, build_bench_ch_cfg_cmd, build_bench_selftest_cmd,
+    build_bench_trig_level_cmd, build_la_abort_cmd, build_la_capture_cmd, build_release_all_cmd,
+    decode_response_payload,
 };
 use crate::protocol::decoders::{
     decode_protocol, export_capture_to_csv, export_capture_to_vcd, DecodedFrameAnnotation,
@@ -170,12 +171,25 @@ pub fn App() -> impl IntoView {
             }
         }
 
+        let trigger_mode = cfg.trigger_channel.and_then(|ch| {
+            channel_setup
+                .get_untracked()
+                .get(ch as usize)
+                .map(|channel| channel.mode)
+        });
+        let analog_trigger = trigger_mode == Some(ChannelMode::Analog);
+        if analog_trigger {
+            let level_cmd = build_bench_trig_level_cmd(cfg.analog_trigger_mv);
+            serial_transport.with_value(|t| t.send_bytes(&level_cmd));
+        }
+
         let cmd = build_la_capture_cmd(
             cfg.rate_id,
             cfg.trigger_channel,
             cfg.edge,
             cfg.pre_trigger,
             cfg.blocks_kb,
+            analog_trigger,
         );
         serial_transport.with_value(|t| t.send_bytes(&cmd));
     };
@@ -447,20 +461,27 @@ pub fn App() -> impl IntoView {
             self_test.set(false);
         }
 
-        // AD and Off pins have no usable digital trigger level. If the current
-        // trigger source becomes invalid, fall back to the first DI/DO pin or
-        // Free Run.
+        // Off pins have no trigger source. If the current source becomes
+        // invalid, fall back to the first AD/DI/DO pin or Free Run.
         let setup = channel_setup.get_untracked();
         if let Some(trigger) = capture_config.get_untracked().trigger_channel {
             let valid = setup
                 .get(trigger as usize)
-                .map(|cfg| matches!(cfg.mode, ChannelMode::DigitalIn | ChannelMode::DigitalOut))
+                .map(|cfg| {
+                    matches!(
+                        cfg.mode,
+                        ChannelMode::Analog | ChannelMode::DigitalIn | ChannelMode::DigitalOut
+                    )
+                })
                 .unwrap_or(false);
             if !valid {
                 let fallback = setup
                     .iter()
                     .position(|cfg| {
-                        matches!(cfg.mode, ChannelMode::DigitalIn | ChannelMode::DigitalOut)
+                        matches!(
+                            cfg.mode,
+                            ChannelMode::Analog | ChannelMode::DigitalIn | ChannelMode::DigitalOut
+                        )
                     })
                     .map(|pin| pin as u8);
                 capture_config.update(|cfg| cfg.trigger_channel = fallback);

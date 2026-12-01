@@ -117,6 +117,10 @@ body,
   flex-wrap: wrap;
 }
 
+.ctrl-number {
+  width: 78px;
+}
+
 .ctrl-select-sm {
   padding: 3px 6px;
   font-size: 11px;

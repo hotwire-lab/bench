@@ -5,6 +5,7 @@
  * HotWire Bench — 8-channel mixed-signal AD/DI/DO firmware
  * Bundled target: Seeed Studio XIAO ESP32-S3 (8 MB PSRAM, dual-core 240 MHz).
  * The ESP32-C6 code path is retained for a future build; V0.2 bundles S3 only.
+ * Firmware 0.3 adds AD-threshold triggering (level in mV + rising/falling/any).
  *
  * Required Arduino IDE Tools Settings:
  *   XIAO ESP32-S3:
@@ -44,7 +45,7 @@
 // Hardware Constants & Channel Mapping
 // -----------------------------------------------------------------------------
 
-#define HOTWIRE_FW_VERSION "0.2.4-bench"
+#define HOTWIRE_FW_VERSION "0.3.0-bench"
 
 static const uint8_t CHANNEL_COUNT = 8;
 #if CONFIG_IDF_TARGET_ESP32C6
@@ -88,12 +89,17 @@ static const uint8_t CMD_BENCH_GEN      = 0x31;
 static const uint8_t CMD_BENCH_SELFTEST = 0x32;
 static const uint8_t CMD_BENCH_CH_CFG   = 0x33;
 static const uint8_t CMD_BENCH_APPLY    = 0x34;
+static const uint8_t CMD_BENCH_TRIG_LVL = 0x35;
 
 // Channel modes: 0=Off, 1=Analog (D0-D3 only), 2=Digital In, 3=Digital Out
 static const uint8_t BENCH_MODE_OFF = 0;
 static const uint8_t BENCH_MODE_AD = 1;
 static const uint8_t BENCH_MODE_DI = 2;
 static const uint8_t BENCH_MODE_DO = 3;
+
+// Trigger config bit 2 selects an ADC channel instead of a digital pin.
+static const uint8_t BENCH_TRIG_ANALOG = 0x04;
+static const uint16_t BENCH_ANALOG_TRIG_HYST_MV = 8;
 
 // Output codes: 0=Low, 1=High, 2=1 kHz, 3=10 kHz, 4=100 kHz
 static const uint8_t BENCH_OUT_LOW = 0;
@@ -132,6 +138,17 @@ static volatile bool benchOutputActive = false;
 static volatile bool benchAdcEnabled = true;
 static volatile bool benchAdcCaptureActive = false;
 static volatile bool benchAdcConfigDirty = true;
+static volatile uint16_t benchAnalogTrigLevelMv = 1650;
+static volatile bool benchAnalogTrigEnabled = false;
+static volatile bool benchAnalogTrigArmed = false;
+static volatile bool benchAnalogTriggered = false;
+static volatile uint8_t benchAnalogTrigCh = 0;
+static volatile uint8_t benchAnalogTrigEdge = 1;
+static volatile uint16_t benchAnalogTrigPrevMv = 0;
+static volatile bool benchAnalogTrigPrevValid = false;
+// 32-bit arm timestamp: a 64-bit volatile read is not atomic on the dual-core
+// ESP32, and the ADC task may read this while core 1 is arming a capture.
+static volatile uint32_t benchAnalogTrigArmUs32 = 0;
 static volatile uint32_t benchAdcWriteCount[4] = { 0, 0, 0, 0 };
 static volatile uint64_t benchAdcStartUs = 0;
 static volatile bool benchSelfTest = false;
@@ -199,6 +216,7 @@ struct CaptureRequest {
   uint8_t trigCh;
   uint8_t trigCfg;
   uint8_t blocksKb;
+  bool analogTrig;
 };
 
 static CaptureRequest pendingCaptureReq = { 6, 0xFF, 0, 16 };
@@ -442,7 +460,7 @@ static void sendCapabilitiesFrame() {
   static const char CAPS_JSON[] =
     "{\"board\":\"XIAO-ESP32-C6\",\"firmware\":\"" HOTWIRE_FW_VERSION "\",\"schema\":2,\"tool\":\"bench\",\"bench\":true,\"channels\":8,"
     "\"maxRateHz\":20000000,\"maxDepth\":32768,\"max_rate_hz\":20000000,\"max_depth\":32768,"
-    "\"maxChannels\":8,\"analogChannels\":4,\"adcTotalRateHz\":83333,\"modes\":[\"ad\",\"di\",\"do\"],\"uartPins\":[\"D6_TX\",\"D7_RX\"],\"features\":[\"mixed\",\"configurable_channels\",\"uart\",\"spi\",\"i2c\",\"gen_ledc\",\"selftest\"],"
+    "\"maxChannels\":8,\"analogChannels\":4,\"adcTotalRateHz\":83333,\"modes\":[\"ad\",\"di\",\"do\"],\"uartPins\":[\"D6_TX\",\"D7_RX\"],\"features\":[\"mixed\",\"configurable_channels\",\"uart\",\"spi\",\"i2c\",\"gen_ledc\",\"selftest\",\"analog_trigger\"],"
     "\"pins\":["
     "{\"ch\":0,\"label\":\"D0\",\"gpio\":0},"
     "{\"ch\":1,\"label\":\"D1\",\"gpio\":1},"
@@ -457,7 +475,7 @@ static void sendCapabilitiesFrame() {
   static const char CAPS_JSON[] =
     "{\"board\":\"XIAO-ESP32-S3\",\"firmware\":\"" HOTWIRE_FW_VERSION "\",\"schema\":2,\"tool\":\"bench\",\"bench\":true,\"channels\":8,"
     "\"maxRateHz\":20000000,\"maxDepth\":32768,\"max_rate_hz\":20000000,\"max_depth\":32768,"
-    "\"maxChannels\":8,\"analogChannels\":4,\"adcTotalRateHz\":83333,\"modes\":[\"ad\",\"di\",\"do\"],\"uartPins\":[\"D6_TX\",\"D7_RX\"],\"features\":[\"mixed\",\"configurable_channels\",\"uart\",\"spi\",\"i2c\",\"gen_ledc\",\"selftest\"],"
+    "\"maxChannels\":8,\"analogChannels\":4,\"adcTotalRateHz\":83333,\"modes\":[\"ad\",\"di\",\"do\"],\"uartPins\":[\"D6_TX\",\"D7_RX\"],\"features\":[\"mixed\",\"configurable_channels\",\"uart\",\"spi\",\"i2c\",\"gen_ledc\",\"selftest\",\"analog_trigger\"],"
     "\"pins\":["
     "{\"ch\":0,\"label\":\"D0\",\"gpio\":1},"
     "{\"ch\":1,\"label\":\"D1\",\"gpio\":2},"
@@ -770,6 +788,13 @@ static void IRAM_ATTR executeHighSpeedCapture(
     nextCycle += cyclesPerSample;
   }
 
+  if (benchAnalogTrigEnabled) {
+    benchAnalogTrigArmUs32 = (uint32_t)esp_timer_get_time();
+    benchAnalogTrigPrevValid = false;
+    __sync_synchronize();
+    benchAnalogTrigArmed = true;
+  }
+
   uint8_t prevSample = (preTrigSamples > 0)
     ? ringBuf[(writeIdx + MAX_SAMPLES - 1U) & (MAX_SAMPLES - 1U)]
     : (useDedic ? (uint8_t)dedic_gpio_cpu_ll_read_in() : readAllChannelsFast());
@@ -793,7 +818,13 @@ static void IRAM_ATTR executeHighSpeedCapture(
     writeIdx = (writeIdx + 1U) & (MAX_SAMPLES - 1U);
     nextCycle += cyclesPerSample;
 
-    if (matchesTriggerEdge(prevSample, curSample, trigMask, edgeType)) {
+    if (benchAnalogTrigEnabled) {
+      if (benchAnalogTriggered) {
+        triggered = true;
+        flags |= LA_FLAG_TRIGGERED;
+        break;
+      }
+    } else if (matchesTriggerEdge(prevSample, curSample, trigMask, edgeType)) {
       triggered = true;
       flags |= LA_FLAG_TRIGGERED;
       break;
@@ -974,6 +1005,13 @@ static void executeLowSpeedCapture(
     nextSampleUs += intervalUs;
   }
 
+  if (benchAnalogTrigEnabled) {
+    benchAnalogTrigArmUs32 = (uint32_t)esp_timer_get_time();
+    benchAnalogTrigPrevValid = false;
+    __sync_synchronize();
+    benchAnalogTrigArmed = true;
+  }
+
   uint8_t prevSample = (preTrigSamples > 0)
     ? ringBuf[(writeIdx + MAX_SAMPLES - 1U) & (MAX_SAMPLES - 1U)]
     : readAllChannelsFast();
@@ -1004,7 +1042,12 @@ static void executeLowSpeedCapture(
     }
     nextSampleUs += intervalUs;
 
-    if (matchesTriggerEdge(prevSample, curSample, trigMask, edgeType)) {
+    if (benchAnalogTrigEnabled) {
+      if (benchAnalogTriggered) {
+        flags |= LA_FLAG_TRIGGERED;
+        break;
+      }
+    } else if (matchesTriggerEdge(prevSample, curSample, trigMask, edgeType)) {
       flags |= LA_FLAG_TRIGGERED;
       break;
     }
@@ -1112,7 +1155,10 @@ static bool benchInitAdc() {
 
   adc_continuous_handle_cfg_t hc = {};
   hc.max_store_buf_size = 4096;
-  hc.conv_frame_size = 1024;
+  // Small frames keep the analog trigger responsive: at 83.3 kSPS total a
+  // 64-sample frame is ready in ~0.77 ms, so the threshold crossing is
+  // observed with sub-millisecond latency.
+  hc.conv_frame_size = 256;
   if (adc_continuous_new_handle(&hc, &benchAdcHandle) != ESP_OK) {
     benchAdcHandle = nullptr;
     return false;
@@ -1190,6 +1236,8 @@ static void benchAdcTask(void* arg) {
 
     const uint32_t n = ret / SOC_ADC_DIGI_RESULT_BYTES;
     const uint8_t firstCh = benchFirstAnalog();
+    const uint8_t analogCount = benchAnalogCount();
+    const uint32_t chRate = BENCH_ADC_TOTAL_RATE_HZ / (analogCount ? analogCount : 1U);
     if (n > 0 && firstCh != 0xFF && benchAdcWriteCount[firstCh] == 0) {
       // Back-date the first sample by the DMA block duration; this keeps
       // t0 close to the physical sampling instant. Use the first active
@@ -1206,6 +1254,43 @@ static void benchAdcTask(void* arg) {
       const uint16_t raw = p->type2.data & 0x0FFF;
       const uint16_t mv = benchMvFromRaw(raw);
       const uint32_t idx = benchAdcWriteCount[ch];
+
+      if (benchAnalogTrigEnabled && benchAnalogTrigArmed && ch == benchAnalogTrigCh) {
+        if (!benchAnalogTrigPrevValid) {
+          benchAnalogTrigPrevMv = mv;
+          benchAnalogTrigPrevValid = true;
+        } else {
+          const uint16_t level = benchAnalogTrigLevelMv;
+          const uint16_t prev = benchAnalogTrigPrevMv;
+          bool hit = false;
+          const uint16_t low = (level > BENCH_ANALOG_TRIG_HYST_MV)
+            ? (level - BENCH_ANALOG_TRIG_HYST_MV)
+            : 0;
+          const uint16_t high = (level < 3300 - BENCH_ANALOG_TRIG_HYST_MV)
+            ? (level + BENCH_ANALOG_TRIG_HYST_MV)
+            : 3300;
+          if (benchAnalogTrigEdge == 1) {
+            hit = prev < low && mv >= level; // rising
+          } else if (benchAnalogTrigEdge == 0) {
+            hit = prev > high && mv <= level; // falling
+          } else {
+            hit = (prev < low && mv >= level) || (prev > high && mv <= level);
+          }
+          if (hit) {
+            // Ignore a crossing that was physically sampled before the
+            // capture loop armed: the DMA frame can still contain samples
+            // from the pre-trigger phase.
+            const uint64_t crossingUs = benchAdcStartUs
+              + ((uint64_t)idx * 1000000ULL) / chRate;
+            if ((int32_t)((uint32_t)crossingUs - benchAnalogTrigArmUs32) >= 0) {
+              benchAnalogTriggered = true;
+              benchAnalogTrigArmed = false;
+            }
+          }
+          benchAnalogTrigPrevMv = mv;
+        }
+      }
+
       benchAdcRing[ch][idx & (BENCH_ADC_RING_CAP - 1)] = mv;
       benchAdcWriteCount[ch] = idx + 1;
     }
@@ -1219,6 +1304,8 @@ static void benchSetCapture(bool active) {
     benchAdcCaptureActive = true;
   } else {
     benchAdcCaptureActive = false;
+    benchAnalogTrigArmed = false;
+    benchAnalogTrigEnabled = false;
   }
 }
 
@@ -1524,6 +1611,14 @@ static void LA_Capture_Core1(void* arg) {
     uint16_t trigIndex = 0;
     uint16_t flags = 0;
     uint32_t actualRateHz = rateHz;
+
+    benchAnalogTrigEnabled = req.analogTrig && req.trigCh < 4
+      && (benchAnalogMask & (1U << req.trigCh)) != 0;
+    benchAnalogTrigCh = req.trigCh;
+    benchAnalogTrigEdge = edgeType;
+    benchAnalogTrigArmed = false;
+    benchAnalogTriggered = false;
+    benchAnalogTrigPrevValid = false;
 
     benchStage = 1;
     benchSetCapture(true);
@@ -1996,6 +2091,12 @@ static void dispatchBinaryCommand(const uint8_t cmd[8]) {
       benchSetSelfTest(p1 != 0);
       break;
 
+    case CMD_BENCH_TRIG_LVL: {
+      uint16_t level = (uint16_t)p1 | ((uint16_t)p2 << 8);
+      benchAnalogTrigLevelMv = (level > 3300) ? 3300 : level;
+      break;
+    }
+
     case CMD_LA_CAPTURE:
       if (!laCaptureActive && core1TaskHandle != nullptr) {
         laAbortRequested = false;
@@ -2004,6 +2105,7 @@ static void dispatchBinaryCommand(const uint8_t cmd[8]) {
         pendingCaptureReq.trigCh = p2;
         pendingCaptureReq.trigCfg = p3;
         pendingCaptureReq.blocksKb = p4;
+        pendingCaptureReq.analogTrig = (p3 & BENCH_TRIG_ANALOG) != 0;
         xTaskNotifyGive(core1TaskHandle);
       }
       break;
@@ -2318,7 +2420,5 @@ void setup() {
 void loop() {
   vTaskDelay(pdMS_TO_TICKS(1000));
 }
-
-
 
 

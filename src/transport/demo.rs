@@ -87,7 +87,7 @@ impl DemoSimulator {
             })
             .collect();
         let json = format!(
-            r#"{{"board":"XIAO-ESP32-S3","firmware":"0.2.4-bench-demo","schema":2,"tool":"bench","bench":true,"channels":8,"maxChannels":8,"analogChannels":4,"modes":["ad","di","do"],"maxRateHz":20000000,"maxDepth":32768,"pins":[{}]}}"#,
+            r#"{{"board":"XIAO-ESP32-S3","firmware":"0.3.0-bench-demo","schema":2,"tool":"bench","bench":true,"channels":8,"maxChannels":8,"analogChannels":4,"modes":["ad","di","do"],"maxRateHz":20000000,"maxDepth":32768,"pins":[{}]}}"#,
             pins.join(",")
         );
         encode_response_frame(TYPE_BOARD_CAPABILITIES, json.as_bytes())
@@ -290,7 +290,7 @@ impl DemoSimulator {
                 }
             }
         } else if cmd == "version" {
-            outputs.push(b"\r\nHotWire-XIAO-ESP32S3 Bench Demo v0.2.4\r\n".to_vec());
+            outputs.push(b"\r\nHotWire-XIAO-ESP32S3 Bench Demo v0.3.0\r\n".to_vec());
         } else if !cmd.is_empty() {
             outputs.push(format!("\r\nUnknown demo command: {cmd}\r\n").into_bytes());
         }
@@ -584,7 +584,7 @@ mod tests {
     #[test]
     fn demo_capture_decodes_spi_i2c_and_uart() {
         let mut sim = DemoSimulator::new();
-        let cmd = build_la_capture_cmd(6, None, 1, 1, 8); // 1 MHz, 8k samples
+        let cmd = build_la_capture_cmd(6, None, 1, 1, 8, false); // 1 MHz, 8k samples
         let (_, act) = sim.handle_tx(&cmd);
         assert!(matches!(act, Some(DemoAction::ScheduleCapture { .. })));
         let raw_frame = sim.finish_capture(false).expect("capture frame");
