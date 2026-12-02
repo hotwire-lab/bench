@@ -33,7 +33,7 @@ backgrounds, so they can be placed on top of each other or over analog traces.
 - **Analog threshold trigger:** any AD channel (`D0`–`D3`) can trigger on a
   0–3300 mV level with rising, falling or any crossing. The threshold is set in
   the top bar; the ADC task detects the crossing and stops the same
-  pre-triggered digital capture window. Requires firmware `0.3.1` or newer.
+  pre-triggered digital capture window. Requires firmware `0.3.2` or newer.
 - **Per-pin digital output:** every DO pin can be Low, High, 1 kHz, 10 kHz or
   100 kHz square. Output readback is captured in the digital stream.
 - **Scope-style channel movement:** all channels share one graticule. Drag any
@@ -100,7 +100,7 @@ trunk serve --port 8085
 ```
 
 Bundled firmware for the in-app Web Flasher is in `public/firmware/`.
-Current firmware is `0.3.1-bench`; the ADC timebase uses the configured
+Current firmware is `0.3.2-bench`; the ADC timebase uses the configured
 83.3 kSPS total, and the ADC DMA tail is drained before extraction so analog
 and digital channels stay aligned. The ADC ring has 8192 entries per channel,
 which keeps the 1-AD path safe with the 30 ms DMA drain.
@@ -203,10 +203,12 @@ metadata layout, uncertainty and limitations.
   is reported per channel; it is not a simultaneous-sampling ADC.
 - Trigger source can be `AD` (level threshold), `DI` or `DO`. `Off` pins are
   excluded from the trigger selector. Analog triggering requires firmware
-  `0.3.1` or newer.
+  `0.3.2` or newer.
 - Analog trigger detection granularity is one 64-sample ADC DMA frame
-  (~0.8 ms at 83.3 kSPS total). The crossing can precede the trigger line by
-  that much and is not a precision comparator.
+  (~0.8 ms at 83.3 kSPS total), which bounds trigger latency. The digital
+  trigger index is backdated to the measured crossing, so the crossing sits on
+  the trigger line within about one ADC sample; this is still a level
+  comparator, not a precision timing instrument.
 - The transmitted analog window is capped at 3072 samples per channel and is
   centred on the trigger. At slow digital timebases the AD trace therefore
   covers a shorter span than the digital trace; the canvas badge shows the

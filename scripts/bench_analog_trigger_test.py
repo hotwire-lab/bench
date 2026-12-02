@@ -87,6 +87,36 @@ def last_digital_edge(bits: list[int], trig_index: int, edge: int) -> int | None
     return None
 
 
+def first_crossing(
+    values: list[int], level: int, trig_index: int, edge: int
+) -> int | None:
+    """Return the first threshold crossing at or after the trigger index."""
+    for i in range(max(1, min(trig_index, len(values) - 1)), len(values)):
+        prev, cur = values[i - 1], values[i]
+        if edge == 1:
+            hit = prev < level <= cur
+        elif edge == 0:
+            hit = prev > level >= cur
+        else:
+            hit = (prev < level <= cur) or (prev > level >= cur)
+        if hit:
+            return i
+    return None
+
+
+def first_digital_edge(bits: list[int], trig_index: int, edge: int) -> int | None:
+    for i in range(max(1, min(trig_index, len(bits) - 1)), len(bits)):
+        if edge == 1:
+            hit = bits[i - 1] == 0 and bits[i] == 1
+        elif edge == 0:
+            hit = bits[i - 1] == 1 and bits[i] == 0
+        else:
+            hit = bits[i] != bits[i - 1]
+        if hit:
+            return i
+    return None
+
+
 def check_alignment(
     data: dict,
     ch: int,
@@ -96,36 +126,60 @@ def check_alignment(
     failures: list[str],
     check_digital: bool = True,
 ) -> None:
-    """The crossing must be within roughly one 64-sample ADC DMA frame."""
+    """The nearest crossing must sit on the reported trigger position."""
     adc_trig = data["adc_q16"] >> 16
     values = data["analog"].get(ch, [])
-    cross = last_crossing(values, level, adc_trig, edge)
+    candidates = [
+        c
+        for c in (
+            last_crossing(values, level, adc_trig, edge),
+            first_crossing(values, level, adc_trig, edge),
+        )
+        if c is not None
+    ]
+    cross = min(candidates, key=lambda c: abs(c - adc_trig)) if candidates else None
+    adc_delta = None if cross is None else cross - adc_trig
     if cross is None:
-        failures.append(f"{label}: no analog crossing before the trigger")
-    else:
-        adc_delta = adc_trig - cross
-        if adc_delta > 136:
-            failures.append(
-                f"{label}: analog crossing {adc_delta} samples before trigger "
-                "(more than one ADC DMA frame)"
-            )
+        failures.append(f"{label}: no analog crossing near the trigger")
+    elif abs(adc_delta) > 8:
+        failures.append(
+            f"{label}: nearest analog crossing {adc_delta:+d} samples from trigger "
+            "(expected within 8)"
+        )
 
     if not check_digital:
-        print(f"  alignment: ADC {None if cross is None else adc_trig - cross} samples")
+        print(f"  alignment: ADC {adc_delta:+d} samples" if adc_delta is not None else "  alignment: no ADC crossing")
         return
-
+    if data["trig_index"] == 0:
+        print(
+            f"  alignment: ADC {adc_delta:+d} samples "
+            "(no pre-trigger sample for the D5 edge)"
+        )
+        return
     bits = [(byte >> 5) & 1 for byte in data["digital"]]
-    dedge = last_digital_edge(bits, data["trig_index"], edge)
-    if dedge is None:
-        failures.append(f"{label}: no D5 digital edge before the trigger")
-        return
-    dig_us = (data["trig_index"] - dedge) * 1e6 / data["dig_rate"]
-    print(
-        f"  alignment: ADC {None if cross is None else adc_trig - cross} samples, "
-        f"D5 edge {dig_us:.0f} us before trigger"
+    candidates = [
+        e
+        for e in (
+            last_digital_edge(bits, data["trig_index"], edge),
+            first_digital_edge(bits, data["trig_index"], edge),
+        )
+        if e is not None
+    ]
+    dedge = (
+        min(candidates, key=lambda e: abs(e - data["trig_index"]))
+        if candidates
+        else None
     )
-    if dig_us > 1500.0:
-        failures.append(f"{label}: D5 edge {dig_us:.0f} us before trigger")
+    if dedge is None:
+        failures.append(f"{label}: no D5 digital edge near the trigger")
+        return
+    dig_us = abs(dedge - data["trig_index"]) * 1e6 / data["dig_rate"]
+    print(
+        f"  alignment: ADC {adc_delta:+d} samples, "
+        f"D5 edge {dig_us:.0f} us from trigger"
+    )
+    if dig_us > 250.0:
+        failures.append(f"{label}: D5 edge {dig_us:.0f} us from trigger")
 
 
 def check_trigger(
@@ -170,6 +224,7 @@ def main() -> int:
         for pre, expected in ((0, 0), (1, 8192), (2, 16384), (3, 24576)):
             data = capture(port, 0, 1, pre=pre)
             check_trigger(data, f"D0 pre={pre}", failures, expected)
+            check_alignment(data, 0, 1, 1650, f"D0 pre={pre}", failures)
             print(f"D0 pre={pre}       trig={data['trig_index']} flags=0x{data['flags']:02x}")
 
         data = capture(port, 0, 1, pre=2, rate=2, blocks=8)

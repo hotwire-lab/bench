@@ -10,8 +10,8 @@ the signal axis.
 |---|---|
 | `digital_t0_us` | `esp_timer_get_time()` at the first digital sample (device epoch) |
 | `adc_t0_us` | device time at the start of the transmitted analog window |
-| `trigger_us` | device time at the digital trigger sample |
-| `trigger_index` | digital sample index at the trigger |
+| `trigger_us` | device time at the trigger (ADC threshold crossing for AD triggers) |
+| `trigger_index` | digital sample index at the trigger (backdated for AD triggers) |
 | `adc_trigger_q16` | trigger position inside the analog vector, Q16.16 |
 | `digital_rate_hz` | actual measured digital sample rate |
 | `adc_total_rate_hz` | configured total ADC conversion rate |
@@ -71,8 +71,15 @@ samples per channel. When the digital capture is longer, the analog trace
 covers only this shorter span; `adc_t0_us` points to its first sample and
 `adc_trigger_q16` to the trigger inside it. The digital and analog streams stay
 aligned, but the analog trace is intentionally a window around the trigger
-rather than the full digital capture. The physical threshold crossing can
-appear up to about one ADC DMA frame before the trigger line.
+rather than the full digital capture. The digital trigger index is backdated
+by the measured ADC detection lag, so the threshold crossing sits on the
+trigger line within about one ADC sample.
+
+For an AD trigger the digital trigger index is backdated by the measured ADC
+detection lag, so the digital trigger sample and the analog threshold crossing
+coincide. Free-run and timeout captures have no real trigger; their retained
+analog window is placed using `adc_t0_us` / `trigger_us` instead of the analog
+trigger index.
 
 At high sample rates the trigger wait is bounded to 20 ms; at 50 kHz and below
 the low-speed path allows up to 5 s. Timeout behavior is unchanged (`AUTO TRIG`).

@@ -4,7 +4,7 @@
   "sketches": [
     {
       "sketch": "firmware/HotWire_Bench_XIAO_ESP32S3/HotWire_Bench_XIAO_ESP32S3.ino",
-      "version": "0.3.1-bench"
+      "version": "0.3.2-bench"
     }
   ],
   "binaries": [
@@ -16,10 +16,10 @@
     },
     {
       "file": "HotWire_Bench_XIAO_ESP32S3.ino.bin",
-      "bytes": 327696,
-      "sha256": "b66efed47cbf262685614bab68adceea732abac05da9fe602f297b5cb74ed311",
+      "bytes": 328192,
+      "sha256": "507b5d98c78c9127b21ef58d388960034076bf0f5a57e759b4b0ff886c6f7549",
       "embedded_firmware": [
-        "0.3.1-bench"
+        "0.3.2-bench"
       ]
     },
     {

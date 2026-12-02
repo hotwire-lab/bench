@@ -45,7 +45,7 @@
 // Hardware Constants & Channel Mapping
 // -----------------------------------------------------------------------------
 
-#define HOTWIRE_FW_VERSION "0.3.1-bench"
+#define HOTWIRE_FW_VERSION "0.3.2-bench"
 
 static const uint8_t CHANNEL_COUNT = 8;
 #if CONFIG_IDF_TARGET_ESP32C6
@@ -149,6 +149,8 @@ static volatile bool benchAnalogTrigPrevValid = false;
 // 32-bit arm timestamp: a 64-bit volatile read is not atomic on the dual-core
 // ESP32, and the ADC task may read this while core 1 is arming a capture.
 static volatile uint32_t benchAnalogTrigArmUs32 = 0;
+static volatile uint64_t benchAnalogTrigUs = 0;
+static volatile uint32_t benchAnalogTrigUs32 = 0;
 
 // Analog output window. The ADC ring is longer than the transmitted analog
 // vectors; this window is copied around the trigger so slow digital timebases
@@ -157,7 +159,7 @@ static volatile bool benchAdcWindowArmed = false;
 static volatile bool benchAdcWindowPending = false;
 static volatile bool benchAdcWindowReady = false;
 static volatile bool benchAdcWindowRequest = false;
-static volatile uint32_t benchAdcWindowRequestUs32 = 0;
+static volatile uint32_t benchAdcWindowRequestTime32 = 0;
 static volatile uint32_t benchAdcWindowTrigIdx = 0;
 static volatile uint16_t benchAdcWindowPre = 0;
 static volatile uint16_t benchAdcWindowPost = 0;
@@ -817,6 +819,8 @@ static void IRAM_ATTR executeHighSpeedCapture(
   const uint32_t trigWaitStart = esp_cpu_get_cycle_count();
   bool triggered = false;
   uint32_t trigRingPos = 0;
+  uint32_t waitSamples = 0;
+  uint32_t trigLagSamples = 0;
 
   while (true) {
     while ((int32_t)(esp_cpu_get_cycle_count() - nextCycle) < 0) {
@@ -831,12 +835,22 @@ static void IRAM_ATTR executeHighSpeedCapture(
     trigRingPos = writeIdx;
     writeIdx = (writeIdx + 1U) & (MAX_SAMPLES - 1U);
     nextCycle += cyclesPerSample;
+    waitSamples++;
 
     if (benchAnalogTrigEnabled) {
       if (benchAnalogTriggered) {
+        trigLagSamples = benchAnalogTrigLagSamples(rateHz);
+        if (trigLagSamples >= waitSamples) {
+          trigLagSamples = waitSamples ? (waitSamples - 1U) : 0U;
+        }
+        const uint32_t maxBackdate = (MAX_SAMPLES > preTrigSamples + 1U)
+          ? (MAX_SAMPLES - preTrigSamples - 1U)
+          : 0U;
+        if (trigLagSamples > maxBackdate) trigLagSamples = maxBackdate;
+        trigRingPos = (trigRingPos + MAX_SAMPLES - trigLagSamples) & (MAX_SAMPLES - 1U);
         triggered = true;
         flags |= LA_FLAG_TRIGGERED;
-        benchRequestAnalogWindow();
+        benchRequestAnalogWindowAt32(benchAnalogTrigUs32);
         break;
       }
     } else if (matchesTriggerEdge(prevSample, curSample, trigMask, edgeType)) {
@@ -854,8 +868,11 @@ static void IRAM_ATTR executeHighSpeedCapture(
   }
 
   // Phase 3: Collect remaining post-trigger samples (trigger sample is index 0 of post)
-  const uint32_t postRemaining = (totalSamples > preTrigSamples + 1U)
+  const uint32_t postTarget = (totalSamples > preTrigSamples + 1U)
     ? (totalSamples - preTrigSamples - 1U)
+    : 0U;
+  const uint32_t postRemaining = (trigLagSamples < postTarget)
+    ? (postTarget - trigLagSamples)
     : 0U;
   uint32_t postStartCycle = esp_cpu_get_cycle_count();
 #if SOC_CPU_CORES_NUM == 1
@@ -889,7 +906,7 @@ static void IRAM_ATTR executeHighSpeedCapture(
   }
   uint32_t postElapsedCycles = esp_cpu_get_cycle_count() - postStartCycle;
 
-  linearizeRingBuffer(trigRingPos, preTrigSamples, postRemaining + 1U);
+  linearizeRingBuffer(trigRingPos, preTrigSamples, postTarget + 1U);
   trigIndex = (uint16_t)preTrigSamples;
   (void)triggered;
 
@@ -1036,6 +1053,8 @@ static void executeLowSpeedCapture(
   const uint64_t trigWaitStartUs = (uint64_t)esp_timer_get_time();
   uint32_t trigRingPos = 0;
   bool abortedInWait = false;
+  uint32_t waitSamples = 0;
+  uint32_t trigLagSamples = 0;
 
   while (true) {
     if (!lowSpeedWaitSample(nextSampleUs, intervalUs, &lastYieldUs)) {
@@ -1057,11 +1076,21 @@ static void executeLowSpeedCapture(
       collectedRing++;
     }
     nextSampleUs += intervalUs;
+    waitSamples++;
 
     if (benchAnalogTrigEnabled) {
       if (benchAnalogTriggered) {
+        trigLagSamples = benchAnalogTrigLagSamples(rateHz);
+        if (trigLagSamples >= waitSamples) {
+          trigLagSamples = waitSamples ? (waitSamples - 1U) : 0U;
+        }
+        const uint32_t maxBackdate = (MAX_SAMPLES > preTrigSamples + 1U)
+          ? (MAX_SAMPLES - preTrigSamples - 1U)
+          : 0U;
+        if (trigLagSamples > maxBackdate) trigLagSamples = maxBackdate;
+        trigRingPos = (trigRingPos + MAX_SAMPLES - trigLagSamples) & (MAX_SAMPLES - 1U);
         flags |= LA_FLAG_TRIGGERED;
-        benchRequestAnalogWindow();
+        benchRequestAnalogWindowAt32(benchAnalogTrigUs32);
         break;
       }
     } else if (matchesTriggerEdge(prevSample, curSample, trigMask, edgeType)) {
@@ -1097,8 +1126,11 @@ static void executeLowSpeedCapture(
   const uint32_t postTarget = (totalSamples > preTrigSamples + 1U)
     ? (totalSamples - preTrigSamples - 1U)
     : 0U;
+  const uint32_t postNeeded = (trigLagSamples < postTarget)
+    ? (postTarget - trigLagSamples)
+    : 0U;
   uint32_t postCollected = 0;
-  for (uint32_t i = 0; i < postTarget; i++) {
+  for (uint32_t i = 0; i < postNeeded; i++) {
     if (!lowSpeedWaitSample(nextSampleUs, intervalUs, &lastYieldUs)) {
       flags |= LA_FLAG_ABORTED_EARLY;
       break;
@@ -1118,10 +1150,12 @@ static void executeLowSpeedCapture(
   inlineCaptureBusy = false;
 #endif
 
-  linearizeRingBuffer(trigRingPos, preTrigSamples, postCollected + 1U);
+  uint32_t afterAvailable = trigLagSamples + postCollected;
+  if (afterAvailable > postTarget) afterAvailable = postTarget;
+  linearizeRingBuffer(trigRingPos, preTrigSamples, afterAvailable + 1U);
   trigIndex = (uint16_t)preTrigSamples;
 
-  *outSamples = preTrigSamples + 1U + postCollected;
+  *outSamples = preTrigSamples + 1U + afterAvailable;
   *outTrigIndex = trigIndex;
   *outFlags = flags;
   *outActualRateHz = rateHz;
@@ -1276,7 +1310,8 @@ static void benchServiceAnalogWindow() {
     const uint32_t chRate = BENCH_ADC_TOTAL_RATE_HZ / (analogCount ? analogCount : 1U);
     const uint32_t write = benchAdcWriteCount[first];
     if (write == 0) return;
-    uint32_t reqIdx = (uint32_t)(((uint64_t)benchAdcWindowRequestUs32 * chRate) / 1000000ULL);
+    const uint32_t requestOffset = benchAdcWindowRequestTime32 - benchAdcStartUs32;
+    uint32_t reqIdx = (uint32_t)(((uint64_t)requestOffset * chRate) / 1000000ULL);
     const uint32_t last = write - 1U;
     if (reqIdx > last) reqIdx = last;
     if (write > BENCH_ADC_RING_CAP) {
@@ -1322,12 +1357,28 @@ static void benchServiceAnalogWindow() {
   benchAdcWindowPending = false;
 }
 
-static void benchRequestAnalogWindow() {
+static void benchRequestAnalogWindowAt32(uint32_t eventTime32) {
   if (!benchAdcWindowArmed || benchAdcWindowReady) return;
-  const uint32_t now32 = (uint32_t)esp_timer_get_time();
-  benchAdcWindowRequestUs32 = now32 - benchAdcStartUs32;
+  benchAdcWindowRequestTime32 = eventTime32;
   __sync_synchronize();
   benchAdcWindowRequest = true;
+}
+
+static void benchRequestAnalogWindow() {
+  benchRequestAnalogWindowAt32((uint32_t)esp_timer_get_time());
+}
+
+// Number of digital samples between the ADC threshold crossing and the
+// sample where the capture loop observed the flag.
+static uint32_t benchAnalogTrigLagSamples(uint32_t rateHz) {
+  if (!benchAnalogTrigEnabled || !benchAnalogTriggered) return 0;
+  const uint32_t now32 = (uint32_t)esp_timer_get_time();
+  const uint32_t cross32 = benchAnalogTrigUs32;
+  const uint32_t deltaUs = now32 - cross32;
+  uint64_t lag = ((uint64_t)deltaUs * rateHz) / 1000000ULL;
+  const uint32_t maxLag = (MAX_SAMPLES > 2U) ? (MAX_SAMPLES - 2U) : 0;
+  if (lag > maxLag) lag = maxLag;
+  return (uint32_t)lag;
 }
 
 static volatile uint32_t benchLastAdcCount = 0;
@@ -1412,6 +1463,9 @@ static void benchAdcTask(void* arg) {
             const uint64_t crossingUs = benchAdcStartUs
               + ((uint64_t)idx * 1000000ULL) / chRate;
             if ((int32_t)((uint32_t)crossingUs - benchAnalogTrigArmUs32) >= 0) {
+              benchAnalogTrigUs = crossingUs;
+              __sync_synchronize();
+              benchAnalogTrigUs32 = (uint32_t)crossingUs;
               benchAnalogTriggered = true;
               benchAnalogTrigArmed = false;
             }
@@ -1761,6 +1815,8 @@ static void LA_Capture_Core1(void* arg) {
     benchAnalogTrigArmed = false;
     benchAnalogTriggered = false;
     benchAnalogTrigPrevValid = false;
+    benchAnalogTrigUs = 0;
+    benchAnalogTrigUs32 = 0;
 
     benchStage = 1;
     benchSetCapture(true);
@@ -1805,7 +1861,19 @@ static void LA_Capture_Core1(void* arg) {
     }
 
     benchStage = 3;
-    benchTrigUs = benchDigStartUs + ((uint64_t)trigIndex * 1000000ULL) / (actualRateHz ? actualRateHz : 1U);
+    if (benchAnalogTriggered) {
+      benchTrigUs = benchAnalogTrigUs;
+    } else {
+      benchTrigUs = benchDigStartUs + ((uint64_t)trigIndex * 1000000ULL) / (actualRateHz ? actualRateHz : 1U);
+    }
+    // digital_t0_us must point at the first sample of the transmitted vector,
+    // which starts preTrigSamples before the trigger, not at the earlier
+    // phase-1 ring fill.
+    const uint32_t rateForT0 = actualRateHz ? actualRateHz : 1U;
+    const uint64_t preTrigUs = ((uint64_t)trigIndex * 1000000ULL) / rateForT0;
+    if (benchTrigUs >= preTrigUs) {
+      benchDigStartUs = benchTrigUs - preTrigUs;
+    }
     // Keep the ADC capture armed briefly so its task drains the DMA block
     // containing the tail of the digital capture window.
     vTaskDelay(pdMS_TO_TICKS(30));

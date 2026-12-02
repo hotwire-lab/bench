@@ -187,6 +187,30 @@ pub fn BenchCanvas(
         let cursor = cursor_us.get_untracked();
         let mouse = mouse_us.get_untracked();
 
+        // Render the channel roles that were captured, not whatever the UI
+        // setup happens to be now. This keeps loaded captures (and captures
+        // taken before a mode change) coherent.
+        let captured_modes = cap_opt
+            .as_ref()
+            .and_then(|cap| cap.timebase.as_ref())
+            .map(|tb| {
+                let mut modes = [ChannelMode::Off; 8];
+                for (pin, mode) in modes.iter_mut().enumerate() {
+                    *mode = match (tb.mode_mask >> (pin * 2)) & 0x3 {
+                        1 => ChannelMode::Analog,
+                        2 => ChannelMode::DigitalIn,
+                        3 => ChannelMode::DigitalOut,
+                        _ => ChannelMode::Off,
+                    };
+                }
+                modes
+            });
+        let render_mode = |pin: usize| {
+            captured_modes
+                .map(|modes| modes[pin])
+                .unwrap_or_else(|| mode_of(&setup, pin))
+        };
+
         let time_to_x = |t: f64| TAG_W + ((t - v.start_us) / v.span_us) * (width - TAG_W);
         let x_to_time = |x: f64| v.start_us + ((x - TAG_W) / (width - TAG_W).max(1.0)) * v.span_us;
 
@@ -204,20 +228,18 @@ pub fn BenchCanvas(
         let plot_top = ruler_h;
         let plot_h = (height - ruler_h).max(80.0);
         let px_per_div = plot_h / 8.0;
-        let active_pins: Vec<usize> = (0..8)
-            .filter(|&p| mode_of(&setup, p).is_visible())
-            .collect();
+        let active_pins: Vec<usize> = (0..8).filter(|&p| render_mode(p).is_visible()).collect();
         let analog_pins: Vec<usize> = active_pins
             .iter()
             .copied()
-            .filter(|&p| mode_of(&setup, p) == ChannelMode::Analog)
+            .filter(|&p| render_mode(p) == ChannelMode::Analog)
             .collect();
         let digital_pins: Vec<usize> = active_pins
             .iter()
             .copied()
             .filter(|&p| {
                 matches!(
-                    mode_of(&setup, p),
+                    render_mode(p),
                     ChannelMode::DigitalIn | ChannelMode::DigitalOut
                 )
             })
@@ -272,6 +294,26 @@ pub fn BenchCanvas(
             let total = cap.samples.len();
             let sample_time = |i: usize| ((i as f64) - trig) / rate * 1_000_000.0;
             let x_to_sample = |x: f64| trig + x_to_time(x) / 1_000_000.0 * rate;
+            // Time of analog sample 0 relative to the trigger line. A real
+            // trigger uses the analog trigger index so the crossing sits on
+            // the trigger line; free-run/timeout captures use device
+            // timestamps so the retained window is placed at its real time.
+            let analog_origin_us = if cap.triggered {
+                cap.analog
+                    .as_ref()
+                    .map(|a| -a.trigger_index / a.sample_rate_hz.max(1) as f64 * 1_000_000.0)
+                    .unwrap_or(0.0)
+            } else {
+                cap.timebase
+                    .as_ref()
+                    .map(|tb| tb.adc_t0_us as f64 - tb.trigger_us as f64)
+                    .or_else(|| {
+                        cap.analog.as_ref().map(|a| {
+                            -a.trigger_index / a.sample_rate_hz.max(1) as f64 * 1_000_000.0
+                        })
+                    })
+                    .unwrap_or(0.0)
+            };
 
             // Analog channels share the full scope plot with the digital lanes.
             if !analog_pins.is_empty() {
@@ -337,12 +379,15 @@ pub fn BenchCanvas(
                     }
                     let t0 = x_to_time(TAG_W);
                     let t1 = x_to_time(width);
-                    let first_idx = (cap.analog.as_ref().map(|a| a.trigger_index).unwrap_or(0.0)
-                        + t0 / 1_000_000.0 * cap.analog.as_ref().unwrap().sample_rate_hz as f64)
+                    let a_rate = cap
+                        .analog
+                        .as_ref()
+                        .map(|a| a.sample_rate_hz.max(1) as f64)
+                        .unwrap_or(1.0);
+                    let first_idx = ((t0 - analog_origin_us) / 1_000_000.0 * a_rate)
                         .floor()
                         .max(0.0) as usize;
-                    let last_idx = (cap.analog.as_ref().map(|a| a.trigger_index).unwrap_or(0.0)
-                        + t1 / 1_000_000.0 * cap.analog.as_ref().unwrap().sample_rate_hz as f64)
+                    let last_idx = ((t1 - analog_origin_us) / 1_000_000.0 * a_rate)
                         .ceil()
                         .min(samples.len() as f64) as usize;
                     let a = first_idx.min(samples.len().saturating_sub(1));
@@ -386,12 +431,11 @@ pub fn BenchCanvas(
                     ctx.clip();
                     ctx.begin_path();
                     let a_rate = cap.analog.as_ref().unwrap().sample_rate_hz as f64;
-                    let a_trig = cap.analog.as_ref().unwrap().trigger_index;
                     let step_px = ((b - a) as f64 / (width - TAG_W)).max(1.0) as usize;
                     let mut i = a;
                     let mut started = false;
                     while i < b {
-                        let t = ((i as f64) - a_trig) / a_rate * 1_000_000.0 + skew as f64;
+                        let t = analog_origin_us + (i as f64) / a_rate * 1_000_000.0 + skew as f64;
                         let x = time_to_x(t);
                         let yy = y(samples[i]);
                         if !started {
@@ -436,7 +480,7 @@ pub fn BenchCanvas(
                     let amp = (band_h * 0.11 * gain).clamp(2.0, band_h * 0.45);
                     let y_hi = y - amp;
                     let y_lo = y + amp;
-                    let mode = mode_of(&setup, pin);
+                    let mode = render_mode(pin);
 
                     if is_sel {
                         ctx.set_fill_style_str("rgba(45, 212, 191, 0.18)");
@@ -625,7 +669,7 @@ pub fn BenchCanvas(
                 let mut txt = format!("t = {}  bits = {:08b}", format_time_us(t), bits);
                 if let Some(a) = cap.analog.as_ref() {
                     for ch in &a.channels {
-                        let idx = a.trigger_index + t / 1_000_000.0 * a.sample_rate_hz as f64;
+                        let idx = (t - analog_origin_us) / 1_000_000.0 * a.sample_rate_hz as f64;
                         if idx >= 0.0 && (idx as usize) < ch.samples_mv.len() {
                             txt.push_str(&format!(
                                 "  D{}={:.0}mV",

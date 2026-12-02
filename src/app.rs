@@ -107,6 +107,47 @@ pub fn App() -> impl IntoView {
     let channel_panel_open = RwSignal::new(false);
     let self_test = RwSignal::new(false);
 
+    // Align the visible channel roles with a capture's mode mask. This keeps
+    // loaded captures and captures taken before a mode change coherent; it
+    // does not reconfigure the connected board.
+    let apply_capture_modes = move |cap: &CaptureDataFrame| {
+        let Some(tb) = cap.timebase.as_ref() else {
+            return;
+        };
+        let mut changed = false;
+        channel_setup.update(|setup| {
+            for (pin, cfg) in setup.iter_mut().enumerate() {
+                let mode = ChannelMode::from_u8(((tb.mode_mask >> (pin * 2)) & 0x3) as u8);
+                if cfg.mode != mode {
+                    cfg.mode = mode;
+                    changed = true;
+                }
+            }
+        });
+        if !changed {
+            return;
+        }
+        let setup = channel_setup.get_untracked();
+        if let Some(selected) = selected_channel.get_untracked() {
+            if setup.get(selected).map(|c| c.mode) == Some(ChannelMode::Off) {
+                selected_channel.set(setup.iter().position(|c| c.mode.is_visible()));
+            }
+        }
+        if let Some(trigger) = capture_config.get_untracked().trigger_channel {
+            let valid = setup
+                .get(trigger as usize)
+                .map(|cfg| cfg.mode.is_visible())
+                .unwrap_or(false);
+            if !valid {
+                let fallback = setup
+                    .iter()
+                    .position(|cfg| cfg.mode.is_visible())
+                    .map(|pin| pin as u8);
+                capture_config.update(|cfg| cfg.trigger_channel = fallback);
+            }
+        }
+    };
+
     let waveform_cmd = RwSignal::new(None::<(u64, WaveformCommand)>);
     let cmd_seq = StoredValue::new(0u64);
     let send_waveform_cmd = move |cmd: WaveformCommand| {
@@ -531,6 +572,7 @@ pub fn App() -> impl IntoView {
             });
             if let Some(frame) = found {
                 capturing.set(false);
+                apply_capture_modes(&frame);
                 capture.set(Some(frame));
             }
         });

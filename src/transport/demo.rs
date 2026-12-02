@@ -87,7 +87,7 @@ impl DemoSimulator {
             })
             .collect();
         let json = format!(
-            r#"{{"board":"XIAO-ESP32-S3","firmware":"0.3.1-bench-demo","schema":2,"tool":"bench","bench":true,"channels":8,"maxChannels":8,"analogChannels":4,"modes":["ad","di","do"],"maxRateHz":20000000,"maxDepth":32768,"pins":[{}]}}"#,
+            r#"{{"board":"XIAO-ESP32-S3","firmware":"0.3.2-bench-demo","schema":2,"tool":"bench","bench":true,"channels":8,"maxChannels":8,"analogChannels":4,"modes":["ad","di","do"],"maxRateHz":20000000,"maxDepth":32768,"pins":[{}]}}"#,
             pins.join(",")
         );
         encode_response_frame(TYPE_BOARD_CAPABILITIES, json.as_bytes())
@@ -290,7 +290,7 @@ impl DemoSimulator {
                 }
             }
         } else if cmd == "version" {
-            outputs.push(b"\r\nHotWire-XIAO-ESP32S3 Bench Demo v0.3.1\r\n".to_vec());
+            outputs.push(b"\r\nHotWire-XIAO-ESP32S3 Bench Demo v0.3.2\r\n".to_vec());
         } else if !cmd.is_empty() {
             outputs.push(format!("\r\nUnknown demo command: {cmd}\r\n").into_bytes());
         }
@@ -346,9 +346,11 @@ impl DemoSimulator {
         out[16..18].copy_from_slice(&(adc_count as u16).to_le_bytes());
         out[18..20].copy_from_slice(&(trig_index as u16).to_le_bytes());
         let now = 1_000_000u64;
+        let digital_t0 = now - (trig_index as f64 / rate_hz.max(1) as f64 * 1e6) as u64;
+        let adc_t0 = now - (trig_adc / adc_ch as f64 * 1e6) as u64;
         out[20..28].copy_from_slice(&now.to_le_bytes());
-        out[28..36].copy_from_slice(&(now - 1000).to_le_bytes());
-        out[36..44].copy_from_slice(&(now - 1200).to_le_bytes());
+        out[28..36].copy_from_slice(&digital_t0.to_le_bytes());
+        out[36..44].copy_from_slice(&adc_t0.to_le_bytes());
         out[44..48].copy_from_slice(&((trig_adc as u32) << 16).to_le_bytes());
         out[48..52].copy_from_slice(&10_000u32.to_le_bytes());
         out[52..54].copy_from_slice(&50u16.to_le_bytes());

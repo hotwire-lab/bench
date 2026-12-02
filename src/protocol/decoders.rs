@@ -736,6 +736,12 @@ pub fn export_capture_to_csv(capture: &CaptureDataFrame, channel_names: &[String
 
     let rate = capture.sample_rate_hz.max(1) as f64;
     let trig = capture.trigger_index as f64;
+    let digital_t0_us = capture
+        .timebase
+        .as_ref()
+        .map(|tb| tb.digital_t0_us as f64)
+        .unwrap_or(0.0);
+    let adc_t0_us = capture.timebase.as_ref().map(|tb| tb.adc_t0_us as f64);
     for (i, &s) in capture.samples.iter().enumerate() {
         let t = (i as f64) / rate;
         let _ = write!(
@@ -751,7 +757,19 @@ pub fn export_capture_to_csv(capture: &CaptureDataFrame, channel_names: &[String
             (s >> 7) & 1
         );
         if let Some(a) = analog {
-            let idx = a.trigger_index + (i as f64 - trig) / rate * a.sample_rate_hz.max(1) as f64;
+            let idx = if capture.triggered {
+                a.trigger_index + (i as f64 - trig) / rate * a.sample_rate_hz.max(1) as f64
+            } else {
+                match adc_t0_us {
+                    Some(adc_t0) => {
+                        (digital_t0_us + i as f64 / rate * 1e6 - adc_t0) / 1e6
+                            * a.sample_rate_hz.max(1) as f64
+                    }
+                    None => {
+                        a.trigger_index + (i as f64 - trig) / rate * a.sample_rate_hz.max(1) as f64
+                    }
+                }
+            };
             let idx = idx.round();
             for channel in &a.channels {
                 let value = if idx >= 0.0 {
