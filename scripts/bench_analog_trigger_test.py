@@ -88,7 +88,13 @@ def last_digital_edge(bits: list[int], trig_index: int, edge: int) -> int | None
 
 
 def check_alignment(
-    data: dict, ch: int, edge: int, level: int, label: str, failures: list[str]
+    data: dict,
+    ch: int,
+    edge: int,
+    level: int,
+    label: str,
+    failures: list[str],
+    check_digital: bool = True,
 ) -> None:
     """The crossing must be within roughly one 64-sample ADC DMA frame."""
     adc_trig = data["adc_q16"] >> 16
@@ -103,6 +109,10 @@ def check_alignment(
                 f"{label}: analog crossing {adc_delta} samples before trigger "
                 "(more than one ADC DMA frame)"
             )
+
+    if not check_digital:
+        print(f"  alignment: ADC {None if cross is None else adc_trig - cross} samples")
+        return
 
     bits = [(byte >> 5) & 1 for byte in data["digital"]]
     dedge = last_digital_edge(bits, data["trig_index"], edge)
@@ -166,6 +176,32 @@ def main() -> int:
         check_trigger(data, "D0 low-speed", failures, 4096)
         check_alignment(data, 0, 1, 1650, "D0 low-speed", failures)
         print(f"D0 low-speed   trig={data['trig_index']} flags=0x{data['flags']:02x}")
+
+        # Slow digital timebases previously truncated the analog vector from
+        # the start of the ring. The window must now be centred on the trigger.
+        for rate, blocks, expected, check_digital, label in (
+            (1, 8, 4096, True, "10 kHz"),
+            (0, 1, 512, False, "1 kHz"),
+        ):
+            data = capture(port, 0, 1, pre=2, rate=rate, blocks=blocks)
+            check_trigger(data, f"D0 {label}", failures, expected)
+            check_alignment(
+                data, 0, 1, 1650, f"D0 {label}", failures, check_digital
+            )
+            a0 = data["analog"].get(0, [])
+            trig = data["adc_q16"] >> 16
+            centered = 0.4 * len(a0) <= trig <= 0.6 * len(a0) if a0 else False
+            if not centered:
+                failures.append(
+                    f"D0 {label}: analog trigger at {trig}/{len(a0)} is not centred"
+                )
+            f0 = frequency([1 if value > 1650 else 0 for value in a0], data["adc_ch"])
+            print(
+                f"D0 {label:<7} trig={data['trig_index']} adc={len(a0)} "
+                f"adctrig={trig} freq={f0:.1f} Hz"
+            )
+            if not (950.0 <= f0 <= 1050.0):
+                failures.append(f"D0 {label} frequency {f0:.1f} Hz")
 
         set_level(port, 3300)
         data = capture(port, 0, 1)

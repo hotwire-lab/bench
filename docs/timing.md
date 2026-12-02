@@ -9,7 +9,7 @@ the signal axis.
 | Field | Meaning |
 |---|---|
 | `digital_t0_us` | `esp_timer_get_time()` at the first digital sample (device epoch) |
-| `adc_t0_us` | device time at the start of the analog capture window |
+| `adc_t0_us` | device time at the start of the transmitted analog window |
 | `trigger_us` | device time at the digital trigger sample |
 | `trigger_index` | digital sample index at the trigger |
 | `adc_trigger_q16` | trigger position inside the analog vector, Q16.16 |
@@ -64,9 +64,14 @@ The ADC trigger is armed only after the digital pre-trigger ring has been
 filled. Crossings whose samples were taken before arming are ignored. The ADC
 DMA frame is 64 samples, so a crossing is normally observed within ~0.8 ms at
 the 83.3 kSPS total rate. Once the flag is seen, the digital capture loop stops
-at its next sample; that sample is the digital trigger position. The analog
-window is extracted around the same device time, so the digital and analog
-streams stay aligned with each other. The physical threshold crossing can
+at its next sample; that sample is the digital trigger position.
+
+The transmitted analog vector is a trigger-centred snapshot, capped at 3072
+samples per channel. When the digital capture is longer, the analog trace
+covers only this shorter span; `adc_t0_us` points to its first sample and
+`adc_trigger_q16` to the trigger inside it. The digital and analog streams stay
+aligned, but the analog trace is intentionally a window around the trigger
+rather than the full digital capture. The physical threshold crossing can
 appear up to about one ADC DMA frame before the trigger line.
 
 At high sample rates the trigger wait is bounded to 20 ms; at 50 kHz and below

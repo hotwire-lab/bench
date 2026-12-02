@@ -7,7 +7,7 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use crate::protocol::decoders::DecodedFrameAnnotation;
-use crate::protocol::time_format::format_frequency;
+use crate::protocol::time_format::{format_duration, format_frequency};
 use crate::protocol::types::{
     CaptureDataFrame, ChannelMode, ChannelSetup, BENCH_FLAG_ADC_CLIP, BENCH_FLAG_ADC_OVERRUN,
     BENCH_FLAG_GEN_ON, BENCH_FLAG_SELFTEST, CHANNELS,
@@ -646,6 +646,12 @@ pub fn BenchCanvas(
                     format_frequency(tb.digital_rate_hz as f64),
                     format_frequency(tb.adc_channel_rate_hz as f64)
                 );
+                if let Some(analog) = cap.analog.as_ref() {
+                    if let Some(ch) = analog.channels.first() {
+                        let span = ch.samples_mv.len() as f64 / analog.sample_rate_hz.max(1) as f64;
+                        badge.push_str(&format!(" · ADC win {}", format_duration(span)));
+                    }
+                }
                 if tb.flags & BENCH_FLAG_ADC_OVERRUN != 0 {
                     badge.push_str(" · ADC OVERRUN");
                 } else if tb.flags & BENCH_FLAG_ADC_CLIP != 0 {
